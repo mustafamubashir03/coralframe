@@ -67,12 +67,13 @@ export function ExecutionOverlayProvider({
     // Adopt the latest known run on mount (mid-run refresh, or the last outcome —
     // "where did the flow go" survives a reload).
     React.useEffect(() => {
-        const controller = new AbortController();
+        // No AbortController — aborting the fetch rejected the promise with
+        // AbortError and the dev overlay reported it as an unhandled
+        // rejection. A cancelled flag is enough for this convenience read.
+        let cancelled = false;
         (async () => {
             try {
-                const res = await fetch(`/api/workflow/${workflowId}/execution-snapshot`, {
-                    signal: controller.signal,
-                });
+                const res = await fetch(`/api/workflow/${workflowId}/execution-snapshot`);
                 if (!res.ok) return;
                 const snap = (await res.json()) as {
                     executionId: string | null;
@@ -87,13 +88,18 @@ export function ExecutionOverlayProvider({
                         next[step.nodeId] = { status, errorMessage: step.error };
                     }
                 }
+                if (cancelled) return;
                 setOverlay(next);
                 if (snap.status === "RUNNING") setExecutionId(snap.executionId);
             } catch {
                 // Best effort — a live run shows up as soon as realtime or the poll sees it.
             }
-        })();
-        return () => controller.abort();
+        })().catch(() => {
+            // Belt and braces — never surface as an unhandled rejection.
+        });
+        return () => {
+            cancelled = true;
+        };
     }, [workflowId]);
 
     const startRun = React.useCallback(async (id: string) => {

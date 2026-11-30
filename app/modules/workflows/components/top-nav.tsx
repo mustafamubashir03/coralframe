@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import type * as React from "react";
+import { usePathname } from "next/navigation";
 import { ChevronRight } from "lucide-react";
 import ModeToggle from "@/components/ui/mode-toggle";
 import { UserButton } from "@/app/modules/auth/components/user-button";
@@ -9,15 +10,49 @@ import { BrandWordmark } from "@/components/brand-mark";
 import { Separator } from "@/components/ui/separator";
 import { cn } from "@/lib/utils";
 
+export type Crumb = { label: React.ReactNode; href?: string };
+
+// Breadcrumbs for the shared (root) chrome, derived from the path. The
+// layout renders TopNav once so it never unmounts on navigation — only the
+// crumb trail re-renders when the path changes.
+const PATH_CRUMBS: Record<string, Crumb[]> = {
+    "/": [{ label: "Workflows" }],
+    "/templates": [{ label: "Workflows", href: "/" }, { label: "Templates" }],
+    "/executions": [{ label: "Workflows", href: "/" }, { label: "Executions" }],
+    "/credentials": [{ label: "Workflows", href: "/" }, { label: "Credentials" }],
+};
+
+const PATH_PREFIX_CRUMBS: Array<{ prefix: string; crumbs: Crumb[] }> = [
+    {
+        prefix: "/executions/",
+        crumbs: [
+            { label: "Workflows", href: "/" },
+            { label: "Executions", href: "/executions" },
+            { label: "Execution" },
+        ],
+    },
+];
+
+function deriveCrumbs(pathname: string): Crumb[] {
+    const direct = PATH_CRUMBS[pathname];
+    if (direct) return direct;
+    for (const { prefix, crumbs } of PATH_PREFIX_CRUMBS) {
+        if (pathname.startsWith(prefix)) return crumbs;
+    }
+    return [];
+}
+
 export function TopNav({
-    breadcrumbs = [],
+    breadcrumbs,
     right,
     className,
 }: {
-    breadcrumbs?: { label: React.ReactNode; href?: string }[];
+    breadcrumbs?: Crumb[];
     right?: React.ReactNode;
     className?: string;
 }) {
+    const pathname = usePathname();
+    const crumbs = breadcrumbs ?? deriveCrumbs(pathname);
     return (
         <header
             className={cn(
@@ -27,12 +62,12 @@ export function TopNav({
         >
             <div className="flex min-w-0 items-center gap-1.5">
                 <BrandWordmark size="sm" />
-                {breadcrumbs.length > 0 && (
+                {crumbs.length > 0 && (
                     <>
                         <ChevronRight className="size-3.5 text-muted-foreground/60" aria-hidden="true" />
                         <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5 text-[13px]">
-                            {breadcrumbs.map((crumb, index) => {
-                                const isLast = index === breadcrumbs.length - 1;
+                            {crumbs.map((crumb, index) => {
+                                const isLast = index === crumbs.length - 1;
                                 return (
                                     <div key={index} className="flex min-w-0 items-center gap-1.5">
                                         {isLast || !crumb.href ? (

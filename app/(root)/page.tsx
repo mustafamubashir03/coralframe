@@ -4,8 +4,6 @@ import { getWorkflows, getWorkflowStats } from "@/app/modules/workflows/actions"
 import { NewWorkflowButton } from "@/app/modules/workflows/components/new-workflow-button";
 import { WorkflowList } from "@/app/modules/workflows/components/workflow-list";
 import { StatValue } from "@/app/modules/workflows/components/stat-value";
-import { TopNav } from "@/app/modules/workflows/components/top-nav";
-import { DashboardRail } from "@/app/modules/workflows/components/dashboard-rail";
 import Link from "next/link";
 import { cn } from "@/lib/utils";
 
@@ -36,12 +34,7 @@ export default async function Home() {
   const hasWorkflows = workflows.length > 0;
 
   return (
-    <>
-      <TopNav breadcrumbs={[{ label: "Workflows" }]} />
-      <div className="flex min-h-0 flex-1">
-        <DashboardRail />
-        <main id="main-content" className="min-h-0 min-w-0 flex-1 overflow-y-auto">
-          <div className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
+    <div className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
           {/* Page head */}
           <section className="flex flex-wrap items-end justify-between gap-4">
             <div>
@@ -104,9 +97,6 @@ export default async function Home() {
           <section aria-label="Your workflows" className="mt-6">
             <WorkflowList workflows={workflows} />
           </section>
-          </div>
-        </main>
-      </div>
-    </>
+    </div>
   );
 }

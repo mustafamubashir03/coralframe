@@ -1,6 +1,6 @@
 # CoralFrame — Deep Codebase Documentation
 
-> **AI-written from a full read of the source tree** (every application module, route, server action, executor, lib file, test, migration and config file was inspected; `components/ui/*` vendored primitives and `generated/prisma/*` were treated as boundaries, not analyzed line-by-line). This document replaces a bare README with a verified walkthrough of how CoralFrame actually works.
+> **AI-written from a full read of the source tree** (every application module, route, server action, executor, lib file, test, migration and config file was inspected; `components/ui/*` vendored primitives and `generated/prisma/*` were treated as boundaries, not analyzed line-by-line). This document replaces a bare README with a verified walkthrough of how CoralFrame actually works. It describes the **current working tree** — including the uncommitted `(editor)` route-group split, the `"use cache"` dashboard-read layer, the consolidated chrome, the simplified XYFlow edges, and the wired credential test action — not just the last commit. A second pass adds three teaching layers: a function-by-function logic ledger (§8.12), a minute-by-minute runtime timeline (§10.10), and an explicit problem → root cause → fix → residue ledger (§24) plus a library call-site map (§25).
 >
 > Line references like [`lib/ssrf.ts:70`](lib/ssrf.ts#L70) point at the exact implementation. Where the code and the obvious intent diverge, the code wins and the discrepancy is called out. Where a judgment is an architectural interpretation rather than an observed fact, it is tagged:
 >
@@ -37,8 +37,10 @@
 21. [Build, Startup, and Deployment Lifecycle](#21-build-startup-and-deployment-lifecycle)
 22. [Potential Architectural Issues and Technical Debt](#22-potential-architectural-issues-and-technical-debt)
 23. [Glossary of Important Concepts](#23-glossary-of-important-concepts)
-24. [Appendix A — File Inventory and Analysis Status](#appendix-a--file-inventory-and-analysis-status)
-25. [Appendix B — Verification Report](#appendix-b--verification-report)
+24. [Problems Encountered, Fixes, and the Reasoning](#24-problems-encountered-fixes-and-the-reasoning)
+25. [Library Map — Where Each Library Actually Runs and Why](#25-library-map--where-each-library-actually-runs-and-why)
+26. [Appendix A — File Inventory and Analysis Status](#appendix-a--file-inventory-and-analysis-status)
+27. [Appendix B — Verification Report](#appendix-b--verification-report)
 
 ---
 
@@ -54,7 +56,7 @@ The repository is a **single Next.js 16 application** (App Router, Cache Compone
 - **better-auth** for email/password + OAuth sign-in,
 - real-time run telemetry over **Inngest Realtime** with a polling fallback.
 
-It is **not** a monorepo (one deployable, one `package.json`), not a multi-service system, and not a library. The two commits so far are `cb2be0e` (Create Next App scaffold) and `acb2589` ("feat: CoralFrame — visual builder for backend workflows and AI automations"). The working tree also contains a large amount of uncommitted work-in-progress (execution engine, credentials, templates, realtime, AI nodes) layered on top of that commit — this document describes the **current working tree**, not `HEAD`.
+It is **not** a monorepo (one deployable, one `package.json`), not a multi-service system, and not a library. The commit history is `cb2be0e` (Create Next App scaffold) → `acb2589` ("feat: CoralFrame — visual builder for backend workflows and AI automations") → `7f12303` ("feat: end-to-end canvas, execution engine, credentials vault, executions and templates UX"). On top of `7f12303` the working tree carries another set of uncommitted changes: the editor moved into its own `(editor)` route group, dashboard reads moved behind Next.js Cache Components (`"use cache"`, `cacheTag`, `cacheLife`, `updateTag`), the shared chrome moved into the `(root)` layout, XYFlow edges were simplified to library-native dotted bezier curves, and the credential "Test" action was wired to the UI. This document describes the **current working tree**, not `HEAD` — where the two differ, the working tree wins and the difference is called out.
 
 What the product does for a user, concretely:
 
@@ -85,13 +87,17 @@ Strip everything down to verified behavior:
 
 **Execution is asynchronous but not independent of the request.** The Inngest function [`executeWorkflow`](app/modules/inngest/functions/execute-workflow.ts#L5) is the only consumer of `workflow/triggered`. It calls `runWorkflow(executionId)` inside `step.run`. Progress is streamed to the canvas's `useExecutionRealtime`/`useExecutionPoll` overlay hooks; the DB (`Execution`, `ExecutionStep`) is the durable source of truth.
 
+**Dashboard reads are cached at the server boundary.** The three read-heavy list queries (workflows, 7-day stats, executions) live in [`cached-queries.ts`](app/modules/workflows/lib/cached-queries.ts) behind `"use cache"`, each tagged per user (`workflows:{userId}`, `stats:{userId}`, `executions:{userId}`) with the `dashboard` `cacheLife` profile (30 s stale / 300 s expire). Mutations call `updateTag` with the same tags so a user sees their own writes immediately. Authentication stays *outside* the cached scope: the server action resolves the session first and passes only `userId` into the cached function, so no cookies or headers enter the cache key. Credential metadata has a parallel cached wrapper in [`credentials-cache.ts`](lib/credentials-cache.ts).
+
+**The editor is a full-screen route group.** `/workflows/[id]` now lives under `(editor)` with a chrome-free layout ([`app/(editor)/layout.tsx`](app/(editor)/layout.tsx)); the editor renders its own `TopNav` with workflow-specific breadcrumbs and controls. The `(root)` group owns the persistent dashboard chrome (`TopNav` + `DashboardRail`) so it stays mounted across client navigations.
+
 ## 3. Technology Stack and Why Each Technology Exists
 
 Versions are from [package.json](package.json); "why" is tagged **[Doc]** (stated in code/README), **[Impl]** (evident from usage), or **[Inf]** (inference).
 
 | Layer | Technology | Version | Why it exists (as found) |
 |---|---|---|---|
-| Framework | Next.js (App Router, Cache Components, `partialPrefetching`) | 16.4.6 | Single deployable containing UI, server actions, route handlers, proxy. Cache Components + async pages inside `Suspense` is the app's prerender model; `instant = false` opts session-dependent pages out of instant-navigation validation — **[Doc]** ([next.config.ts](next.config.ts), comments in `(root)` pages) |
+| Framework | Next.js (App Router, Cache Components, `partialPrefetching`, `cacheLife`, `staleTimes`) | 16.4.6 | Single deployable containing UI, server actions, route handlers, proxy. Cache Components + async pages inside `Suspense` is the app's prerender model; `instant = false` opts session-dependent pages out of instant-navigation validation — **[Doc]** ([next.config.ts](next.config.ts), comments in `(root)` pages). A `dashboard` `cacheLife` profile (stale 30 s, revalidate 30 s, expire 300 s) and `experimental.staleTimes.dynamic = 30` (client router-cache reuse) back the cached read layer — **[Impl]** |
 | UI runtime | React | 19.3.0 | Server components by default; client components for canvas, editor, forms |
 | Language | TypeScript (strict) | 5.x | End-to-end type safety, `@/* → ./` path aliases |
 | Canvas | `@xyflow/react` | 12.12.1 | Node graph rendering, connection handling, handles per node (`BaseNode`) |
@@ -109,7 +115,7 @@ Versions are from [package.json](package.json); "why" is tagged **[Doc]** (state
 | Icons | `lucide-react`, `react-icons/si` (Simple Icons for brand glyphs) | 1.72.0 / 5.7.0 | Node tiles, UI chrome |
 | Dates | `date-fns` | 4.4.0 | Formatting in Executions views |
 | Highlighting | `shiki` (core, JS regex engine) | 4.6.0 | **Unused by app code** — feeds `lib/highlighter.tsx` → `hooks/use-highlighted-code.ts` → nothing (see §22) — **[Impl]** |
-| Tests | `vitest` | 5.1.0 | 6 files, 57 tests, all passing (see §20) — **[Impl]** |
+| Tests | `vitest` | 5.1.0 | 7 files, 61 tests, all passing (one default-timeout flake under load — see §20) — **[Impl]** |
 | Lint/format | ESLint 9 + `eslint-config-next` | 9 / 16.4.6 | `pnpm lint` |
 | Package manager | pnpm | 12.9.1 | `pnpm-workspace.yaml` only allows *build scripts* allow/deny list; no workspace packages |
 
@@ -120,7 +126,8 @@ Versions are from [package.json](package.json); "why" is tagged **[Doc]** (state
 ```
 coralframe/
 ├── proxy.ts                    # Next.js 16 "Proxy" (renamed middleware): session-cookie gate + security headers
-├── next.config.ts              # cacheComponents, partialPrefetching, Turbopack→@tailwindcss/turbopack, agentFeedback
+├── next.config.ts              # cacheComponents, partialPrefetching, cacheLife.dashboard, staleTimes.dynamic=30,
+│                               #   Turbopack→@tailwindcss/turbopack, agentFeedback
 ├── prisma.config.ts            # Prisma CLI (DIRECT_URL); prisma7.config.ts is a byte-identical duplicate
 ├── vitest.config.ts            # node env, @/ and @modules aliases
 ├── components.json             # shadcn config (base-vega style, zinc base)
@@ -131,13 +138,15 @@ coralframe/
 │   ├── not-found.tsx           # 404
 │   ├── (auth)/                 # sign-in route group (own layout: brand rail + aurora)
 │   │   └── sign-in/page.tsx    # server component; requireUnAuth gate; Suspense skeleton
-│   ├── (root)/                 # the product shell (own layout: skip link + h-dvh canvas)
+│   ├── (root)/                 # the product shell (layout owns TopNav + DashboardRail + skip link)
 │   │   ├── page.tsx            # dashboard: workflow list, 7d stats, GSAP counters
-│   │   ├── workflows/[id]/     # editor route (getWorkflow → WorkflowEditor + WorkflowBuilder)
 │   │   ├── executions/         # runs list + [id] detail (step timeline, redacted IO, retry)
 │   │   ├── templates/          # 10 built-in starter workflows
 │   │   ├── credentials/        # AES-256-GCM credential vault UI
 │   │   └── loading.tsx         # dashboard skeleton (Suspense fallback for Cache Components)
+│   ├── (editor)/               # chrome-free full-screen editor route group
+│   │   ├── layout.tsx          # h-dvh frame + skip link only; NO shared TopNav/rail
+│   │   └── workflows/[id]/     # page.tsx (getWorkflow → editor + builder) + not-found.tsx
 │   ├── api/
 │   │   ├── auth/[...all]/      # better-auth handler (toNextJsHandler)
 │   │   ├── inngest/            # Inngest serve endpoint (executeWorkflow) — maxDuration=300
@@ -153,21 +162,23 @@ coralframe/
 │       ├── nodes/              # node registry, icon tiles, 13 executors
 │       ├── openrouter/         # model catalogue (server-cached) + picker
 │       ├── templates/          # template gallery + instantiate action
-│       └── workflows/          # dashboard components + server actions + webhook/dispatch lib
+│       └── workflows/          # dashboard components + server actions + webhook/dispatch
+│                               #   + cached-queries.ts ("use cache" reads, per-user tags)
 ├── components/
 │   ├── ui/                     # 64 vendored primitives (18 used; see §22)
 │   ├── brand-mark.tsx          # BrandMark/BrandWordmark (Flame glyph, ruby gradient)
 │   ├── copy-button.tsx         # clipboard copy w/ feedback
 │   ├── mode-toggle.tsx         # re-export of components/ui/mode-toggle
 │   └── theme-provider.tsx      # next-themes wrapper
-├── lib/                        # server-side core: prisma, auth, crypto, redaction, SSRF guard, utils
+├── lib/                        # server-side core: prisma, auth, crypto, redaction, SSRF guard,
+│                               #   credentials-cache.ts (cached vault listing), utils
 ├── hooks/                      # use-mobile (sidebar-only), use-highlighted-code (unused)
 ├── generated/prisma/           # Prisma 7 client (gitignored; produced by `prisma generate`)
 ├── prisma/                     # schema.prisma + 4 migrations + migration_lock.toml
 └── public/                     # intentionally empty (favicon lives at app/favicon.ico)
 ```
 
-Notable absences: no `src/` directory; no `middleware.ts` (renamed `proxy.ts`); no `app/api/*` for CRUD — all mutations flow through **server actions**; no separate backend package.
+Notable absences: no `src/` directory; no `middleware.ts` (renamed `proxy.ts`); no `app/api/*` for CRUD — all mutations flow through **server actions**; no separate backend package. The two new untracked files (`app/(editor)/layout.tsx`, `app/modules/workflows/lib/cached-queries.ts`) and `lib/credentials-cache.ts` are first-class parts of the architecture described here even though they are not committed at `HEAD`.
 
 ## 5. Complete System Architecture
 
@@ -224,11 +235,11 @@ flowchart LR
 | `app/(auth)` + `modules/auth` | Sign-in/up UI, session lookup, sign-out | proxy, better-auth, DB |
 | `app/(root)` | Shell routes: dashboard, editor, executions, templates, credentials | server actions, canvas |
 | `modules/canvas` | XYFlow graph editing, autosave, live execution overlay | workflows actions, execution-snapshot API, realtime API |
-| `modules/workflows` | Server actions (CRUD, stats, dispatch, retry), list UI | prisma, dispatch-execution, canvas save pipeline |
+| `modules/workflows` | Server actions (CRUD, stats, dispatch, retry), list UI | prisma, dispatch-execution, canvas save pipeline, cached-queries (tag-invalidated reads) |
 | `modules/nodes` | Node registry + executors | engine, credentials lib, external APIs |
 | `modules/engine` | LangGraph compile + per-step execution | nodes executors, prisma, inngest realtime publisher |
 | `modules/inngest` | Inngest client, events, functions, realtime channel | Inngest serve route, engine |
-| `modules/credentials` + `lib/credentials.ts` | Encrypted vault (AES-256-GCM) | prisma, executors (server-side only) |
+| `modules/credentials` + `lib/credentials.ts` | Encrypted vault (AES-256-GCM) | prisma, executors (server-side only), credentials-cache for metadata listing |
 | `modules/templates` | 10 curated starter graphs | prisma (workflow create) |
 | `modules/openrouter` | Model catalogue cache | OpenRouter public API |
 | `lib/*` | prisma singleton, auth config, SSRF guard, redaction, Google OAuth refresh | all server code |
@@ -304,23 +315,53 @@ flowchart LR
 
 Every arrow crossing a trust boundary carries redacted data; the only hop that sees plaintext secrets is the executor inside the engine process.
 
+### 5.5 Server cache and invalidation — the new read path
+
+Dashboard reads no longer hit Postgres on every navigation. The diagram below shows the verified path: the session is resolved *before* the cached call, the cache key is a plain `userId`, and every mutation that changes what the list/stats show calls `updateTag` on the same tags.
+
+```mermaid
+flowchart LR
+  subgraph Browser
+    DASH["Dashboard / Executions / Credentials pages"]
+  end
+  subgraph Actions["Server actions (uncached shell)"]
+    GA["getWorkflows / getWorkflowStats / getExecutions<br/>workflows/actions/index.ts:16/81/143"]
+    CA["listWorkspaceCredentials<br/>credentials/actions/index.ts:11"]
+    MUT["create · rename · delete · toggle · save · trigger · retry<br/>create/update/delete credential · use template"]
+  end
+  AUTH["requireAuth()<br/>auth/actions/index.ts:15"] --> GA
+  AUTH --> CA
+  AUTH --> MUT
+  GA -->|userId| CQ["'use cache' cached-queries.ts:16/38/63<br/>cacheTag per user: workflows / stats / executions<br/>cacheLife('dashboard') = 30s stale / 300s expire"]
+  CA -->|userId| CC["'use cache' credentials-cache.ts:9<br/>cacheTag per user: credentials"]
+  CQ --> DB[("Neon Postgres")]
+  CC --> DB
+  MUT -->|updateTag workflows/stats/executions/credentials| CACHE["Next.js tag cache<br/>invalidated for that user only"]
+  CACHE -.-> CQ
+  CACHE -.-> CC
+  CQ -->|redacted graph| DASH
+  CC -->|metadata only| DASH
+```
+
+**Reading the diagram:** cache keys contain only `userId` — never the session cookie or headers — which is what makes the cached functions safe to prerender and share. `redactValue` still runs *inside* the cached workflow-list read ([cached-queries.ts:31-35](app/modules/workflows/lib/cached-queries.ts#L31)), so even a cache hit can only serialize a redacted graph. Mutations invalidate by tag rather than by `revalidatePath` alone; `revalidatePath("/")` is kept for the RSC shell, while `updateTag` handles the cached data. Details and trade-offs are in §17 (D16) and §22.11.
+
 ## 6. Application Components and Responsibilities
 
-The app is organized into **route groups** (`(auth)`, `(root)`) and **feature modules** (`app/modules/*`). Components are React function components; most are client components (`"use client"`) because the product is interactive.
+The app is organized into **three route groups** (`(auth)`, `(root)`, `(editor)`) and **feature modules** (`app/modules/*`). Components are React function components; most are client components (`"use client"`) because the product is interactive.
 
 | Route | Component(s) | Responsibility |
 |---|---|---|
-| `/` (dashboard) | [app/(root)/page.tsx](app/(root)/page.tsx) | Auth-gated dashboard: stats strip (`StatValue` GSAP counters), `WorkflowList` (client-side search filter + table), `DashboardRail` nav, `NewWorkflowButton` |
-| `/workflows/[id]` | [app/(root)/workflows/[id]/page.tsx](app/(root)/workflows/[id]/page.tsx) → `WorkflowEditor` + `WorkflowBuilder` | Loads redacted graph, renders nav (run toggle, activation switch, delete), mounts the canvas |
-| `/executions` | [app/(root)/executions/page.tsx](app/(root)/executions/page.tsx) | Last 30 runs across the workspace |
+| `/` (dashboard) | [app/(root)/page.tsx](app/(root)/page.tsx) | Auth-gated dashboard: stats strip (`StatValue` GSAP counters), `WorkflowList` (client-side search filter + table), `NewWorkflowButton`. `TopNav` + `DashboardRail` are mounted by the `(root)` layout, not the page. |
+| `/workflows/[id]` | [app/(editor)/workflows/[id]/page.tsx](app/(editor)/workflows/[id]/page.tsx) → `WorkflowEditor` + `WorkflowBuilder` (with [app/(editor)/layout.tsx](app/(editor)/layout.tsx) as the chrome-free frame) | Loads redacted graph, renders its own `TopNav` (run toggle, activation switch, delete), mounts the canvas |
+| `/executions` | [app/(root)/executions/page.tsx](app/(root)/executions/page.tsx) | Latest 25 runs across the workspace (`getExecutions` default limit) |
 | `/executions/[id]` | [app/(root)/executions/[id]/page.tsx](app/(root)/executions/[id]/page.tsx) + `RetryExecutionButton` | Step timeline; redacted JSON IO per step; retry |
 | `/templates` | [app/(root)/templates/page.tsx](app/(root)/templates/page.tsx) + `TemplateGallery` | 10 starter graphs; `UseTemplateButton` → `createWorkflowFromTemplate` |
-| `/credentials` | [app/(root)/credentials/page.tsx](app/(root)/credentials/page.tsx) + `CredentialsClient` | List/create/delete AES-256-GCM credentials; values never round-trip |
+| `/credentials` | [app/(root)/credentials/page.tsx](app/(root)/credentials/page.tsx) + `CredentialsClient` | List/create/test/delete AES-256-GCM credentials; values never round-trip |
 | `/sign-in` | [app/(auth)/sign-in/page.tsx](app/(auth)/sign-in/page.tsx) + `SigninForm` | Email/password + OAuth; `requireUnAuth` gate; `safeCallbackURL` same-origin enforcement |
 
 **Shared UI primitives actually used by the app** (of the 64 vendored ones; verified by import scan): `alert-dialog, avatar, badge, button, card, dialog, dropdown-menu, empty, input, label, mode-toggle, popover, select, separator, spinner, switch, table, textarea` — plus app-local `BrandMark`, `CopyButton`, `ModeToggle` (re-export of the ui primitive), `ThemeProvider`.
 
-**Provider tree (client):** root layout → `ThemeProvider` → route group layout → page (`ExecutionOverlayProvider` + `SaveStatusProvider` scoped to the editor only, in [app/modules/workflows/components/workflow-editor.tsx:107-108](app/modules/workflows/components/workflow-editor.tsx#L107)).
+**Provider tree (client):** root layout → `ThemeProvider` → route group layout → page. On `/` and the other `(root)` pages, `TopNav` and `DashboardRail` come from the layout; `TopNav` derives breadcrumbs from `usePathname()` ([top-nav.tsx:36-55](app/modules/workflows/components/top-nav.tsx#L36)) unless the editor passes explicit ones. In the `(editor)` group, `ExecutionOverlayProvider` + `SaveStatusProvider` are scoped to the editor only ([workflow-editor.tsx:107-108](app/modules/workflows/components/workflow-editor.tsx#L107)); the provider now takes a `workflowId` prop so it can fetch the snapshot and mint a realtime token for that run.
 
 **Data components vs presentational components:** pages and server actions own data access; everything under `components/` renders passed-in props. There is no client-side data fetching library — mutations are server actions, and the only client polling is the execution-snapshot fallback (§10.6).
 
@@ -355,20 +396,20 @@ The largest module by interaction complexity. Four sub-areas:
 
 **`hooks/`**:
 - [use-autosave.ts](app/modules/canvas/hooks/use-autosave.ts#L17) — debounced (1.5 s) persistence; baseline on first run; saves only when the *canonical serialization* changed; flips `SaveStatus` via callback. Deliberately ignores XYFlow's ephemeral interaction state.
-- [use-execution.ts](app/modules/canvas/hooks/use-execution.ts#L41) — `useExecutionRealtime`: subscribes to topic `node-status` on `execution:{id}` via `useRealtime`; token fetched from `/api/realtime-token?executionId=`; merges messages into overlay via `applyNodeStatus` ([:18](app/modules/canvas/hooks/use-execution.ts#L18)).
-- [use-execution-poll.ts](app/modules/canvas/hooks/use-execution-poll.ts#L22) — fallback poller: every 1200 ms fetches the snapshot route; merges; stops at terminal status; backs off to 2500 ms on errors; dormant while realtime status is `open`.
+- [use-execution.ts](app/modules/canvas/hooks/use-execution.ts#L58) — `useExecutionRealtime`: subscribes to topic `node-status` on `execution:{id}` via `useRealtime`; token fetched from `/api/realtime-token?executionId=`; merges messages into overlay via `applyNodeStatus` ([:18](app/modules/canvas/hooks/use-execution.ts#L18)). Also exports `overlaysEqual` ([:36](app/modules/canvas/hooks/use-execution.ts#L36)), a structural comparator that returns the *same* overlay object when nothing changed so React can skip re-rendering every consumer.
+- [use-execution-poll.ts](app/modules/canvas/hooks/use-execution-poll.ts#L23) — fallback poller: every 1200 ms fetches the snapshot route; merges; stops at terminal status; backs off to 2500 ms on errors; dormant while realtime status is `open`. Its merge now uses `overlaysEqual` to avoid no-op state updates ([:60](app/modules/canvas/hooks/use-execution-poll.ts#L60)).
 
 **`components/`**:
 - [workflow-builder.tsx](app/modules/canvas/components/workflow-builder.tsx#L41) — the orchestrator: holds `useNodesState`/`useEdgesState`, palette collapse (localStorage + `useSyncExternalStore`), `addNodeAtCenter` with cascade offset, render-time state reconciliation (selected node deleted → deselect; selection → reopen inspector; run finished → 5 s dismissible terminal chip), layout: palette | canvas (+status chips) | inspector.
-- [canvas.tsx](app/modules/canvas/components/canvas.tsx#L28) — the `<ReactFlow>` surface: single `nodeTypes` map (`workflow` → `BaseNode`), single `edgeTypes` map (`workflow` → `WorkflowEdgeComponent`), drop handler for palette drags (`application/x-coralframe-node`), `deleteKeyCode="Backspace"`, minZoom .3 / maxZoom 1.75, minimap, theme-aware `colorMode`.
+- [canvas.tsx](app/modules/canvas/components/canvas.tsx#L39) — the `<ReactFlow>` surface: single `nodeTypes` map (`workflow` → `BaseNode`), single `edgeTypes` map (`workflow` → `WorkflowEdgeComponent`), drop handler for palette drags (`application/x-coralframe-node`), `deleteKeyCode="Backspace"`, minZoom .3 / maxZoom 1.75, minimap. New in the working tree: `defaultEdgeOptions` with library-native animated arrowheads ([:82-93](app/modules/canvas/components/canvas.tsx#L82)), explicit dotted `Background` colors, a `bg-canvas` surface, and a hydration-safe dark-mode check via `useSyncExternalStore` ([:21-25](app/modules/canvas/components/canvas.tsx#L21), [:41-54](app/modules/canvas/components/canvas.tsx#L41)) so server and first client render agree.
 - [nodes/base-node.tsx](app/modules/canvas/components/nodes/base-node.tsx#L65) — the one node renderer: icon tile, label, live status glyph (lucide spinner/check/X + `cf-node-pop` animation), hover error tooltip, delete button, per-type source handles (IF: true/false; Switch: one per case + `default`; else registry outputs), target handle hidden for triggers.
 - [node-config-panel.tsx](app/modules/canvas/components/node-config-panel.tsx#L42) — the inspector: registry-driven form fields, credential dropdown (filters AI providers for AI nodes), secret fields become read-only "Provided by credential" when a `credentialId` is set, `{{field}}` token picker fed by **upstream** sample fields, run-error banner from the overlay.
-- [execution-context.tsx](app/modules/canvas/components/execution-context.tsx#L37) — `ExecutionOverlayProvider`: owns `executionId` + overlay map; merges realtime + poll; **adopts the latest run on mount** (mid-run refresh survival); `startRun` calls `triggerWorkflow`. `useExecutionOverlay` falls back to an inert overlay outside the provider.
+- [execution-context.tsx](app/modules/canvas/components/execution-context.tsx#L37) — `ExecutionOverlayProvider(workflowId)`: owns `executionId` + overlay map; merges realtime + poll; **adopts the latest run on mount** (mid-run refresh survival); `startRun` calls `triggerWorkflow`. The mount fetch deliberately uses a `cancelled` flag instead of `AbortController` — aborting produced an `AbortError` that the dev overlay reported as an unhandled rejection ([:70-103](app/modules/canvas/components/execution-context.tsx#L70)). `useExecutionOverlay` falls back to an inert overlay outside the provider.
 - [save-status-context.tsx](app/modules/canvas/components/save-status-context.tsx) / [save-indicator.tsx](app/modules/canvas/components/save-indicator.tsx) — `idle → saving → saved | error` bridge between autosave and the nav pill.
 - [node-palette.tsx](app/modules/canvas/components/node-palette.tsx) — searchable, categorized (trigger/transform/AI/action) draggable step library; collapses to a 64 px rail; state persisted in `localStorage` (`coralframe:palette-collapsed`).
 - [field-picker.tsx](app/modules/canvas/components/field-picker.tsx), [canvas-empty-state.tsx](app/modules/canvas/components/canvas-empty-state.tsx) — `{{token}}` inserter; empty canvas hero.
 - [run-workflow-button.tsx](app/modules/canvas/components/run-workflow-button.tsx) — **dead file**: contains only `"use client"`; no component, no imports (see §22).
-- [edges/workflow-edge.tsx](app/modules/canvas/components/edges/workflow-edge.tsx) — smooth-step edge; colors by upstream node status (amber pulse "active" with dashed-flow overlay, emerald "done", destructive "error", border "idle"); optional branch label pill.
+- [edges/workflow-edge.tsx](app/modules/canvas/components/edges/workflow-edge.tsx) — **now deliberately thin**: a thin wrapper over XYFlow's stock `BezierEdge` with `strokeDasharray: "5 6"` ([:16-18](app/modules/canvas/components/edges/workflow-edge.tsx#L16)). The previous custom `getSmoothStepPath` renderer, status-derived colors (amber active / emerald done / destructive error), marching-dot overlay and branch-label pill were removed in the working tree. Selection, dragging and theming are delegated to XYFlow's own CSS variables (`--xy-edge-stroke*`, set in [globals.css](app/globals.css)); the animated arrow marker comes from `defaultEdgeOptions` in `canvas.tsx`. **Live run status is therefore shown on nodes only, not on edges** — see §22.11.
 
 ### 7.3 `app/modules/nodes` — registry + executors
 
@@ -413,10 +454,12 @@ The largest module by interaction complexity. Four sub-areas:
 
 ### 7.6 `app/modules/workflows` — server actions + dashboard
 
-**[actions/index.ts](app/modules/workflows/actions/index.ts)** — every mutation/query the UI uses; all read paths return **redacted** graphs:
-- Queries: `getWorkflows` (with last execution), `getWorkflow`, `getExecutions` (30 max), `getExecution` (redacted steps), `getWorkflowStats` (groupBy active/status over 7 days).
-- Mutations: `createWorkflow` (redirects into editor), `renameWorkflow` (updateMany scoped to owner; empty → "untitled workflow"), `deleteWorkflow` (updateMany scoped; redirects `/`), `toggleActive`, `saveWorkflowGraph` (updateMany scoped; logs failure),
-- `triggerWorkflow` → `dispatchExecution(workflowId, "MANUAL")`, `retryExecution` → dispatch with the stored `execution.data` + original trigger, **linked via `retryOfId`** (self-FK), then redirect to the new run.
+**[actions/index.ts](app/modules/workflows/actions/index.ts)** — every mutation/query the UI uses. Pattern: `requireAuth()` → owner-scoped Prisma query or cached read → `redactValue` on graph/IO for any data that leaves the server:
+- Queries: `getWorkflows` ([:16](app/modules/workflows/actions/index.ts#L16), with last execution; now delegates to the cached, redacting `getWorkflowsByUserId`), `getWorkflow` ([:22](app/modules/workflows/actions/index.ts#L22)), `getWorkflowStats` ([:81](app/modules/workflows/actions/index.ts#L81), cached), `getExecutions` ([:143](app/modules/workflows/actions/index.ts#L143), cached, default 25), `getExecution` ([:149](app/modules/workflows/actions/index.ts#L149), redacted steps + retries).
+- Mutations: `createWorkflow` ([:42](app/modules/workflows/actions/index.ts#L42), redirects into editor), `renameWorkflow` ([:53](app/modules/workflows/actions/index.ts#L53)), `deleteWorkflow` ([:69](app/modules/workflows/actions/index.ts#L69)), `toggleActive` ([:107](app/modules/workflows/actions/index.ts#L107)), `saveWorkflowGraph` ([:86](app/modules/workflows/actions/index.ts#L86)); all use `updateMany`/`deleteMany` scoped to `{id, userId}` and now invalidate the per-user tag cache with `updateTag` (see §5.5).
+- `triggerWorkflow` ([:125](app/modules/workflows/actions/index.ts#L125)) → `dispatchExecution(workflowId, "MANUAL")`; `retryExecution` ([:178](app/modules/workflows/actions/index.ts#L178)) → dispatch with the stored `execution.data` + original trigger, **linked via `retryOfId`** (self-FK), then redirect to the new run. Both invalidate `executions`/`stats` tags.
+
+**[lib/cached-queries.ts](app/modules/workflows/lib/cached-queries.ts)** *(new, untracked)* — the server cache layer. `getWorkflowsByUserId` ([:16](app/modules/workflows/lib/cached-queries.ts#L16)) and `getWorkflowStatsByUserId` ([:38](app/modules/workflows/lib/cached-queries.ts#L38)) mirror the old action queries but are keyed only by `userId`, tagged, and cached with `cacheLife("dashboard")`; the workflow list redacts `nodes`/`edges` **inside** the cached function ([:31-35](app/modules/workflows/lib/cached-queries.ts#L31)). `getExecutionsByUserId` ([:63](app/modules/workflows/lib/cached-queries.ts#L63)) selects only non-secret metadata (`id`, `status`, `trigger`, timestamps, `retryOfId`, workflow id/name), so no redaction is needed.
 
 **[lib/dispatch-execution.ts](app/modules/workflows/lib/dispatch-execution.ts#L13)** — creates `Execution(RUNNING)` **then** `inngest.send`; on send failure closes it `ERROR` with a human hint and returns `{error}` (never throws) — callers translate to 502/UI error.
 
@@ -426,7 +469,7 @@ The largest module by interaction complexity. Four sub-areas:
 
 ### 7.7 `app/modules/credentials` — the vault
 
-- **`app/modules/credentials/actions/index.ts`** ([:1-52](app/modules/credentials/actions/index.ts)) — `listWorkspaceCredentials`, `createWorkspaceCredential` (trims, drops empty key/values, requires ≥1 secret), `updateWorkspaceCredential` (partial re-encrypt when payload provided), `deleteWorkspaceCredential` (deleteMany scoped to owner), `redactWorkflowGraph` (helper; unused — see §22).
+- **`app/modules/credentials/actions/index.ts`** — `listWorkspaceCredentials` ([:11](app/modules/credentials/actions/index.ts#L11), now reads through `listCredentialsCached`), `createWorkspaceCredential` ([:16](app/modules/credentials/actions/index.ts#L16), trims, drops empty key/values, requires ≥1 secret), `updateWorkspaceCredential` ([:43](app/modules/credentials/actions/index.ts#L43), partial re-encrypt), `deleteWorkspaceCredential` ([:58](app/modules/credentials/actions/index.ts#L58), deleteMany scoped to owner), `testWorkspaceCredential` ([:66](app/modules/credentials/actions/index.ts#L66), thin wrapper over `lib/credential-validation.ts` — **now wired to the UI**), `redactWorkflowGraph` ([:72](app/modules/credentials/actions/index.ts#L72), helper; unused — see §22). Every write invalidates `credentials:{userId}` with `updateTag`. `lib/credentials-cache.ts` (new) is the cached listing wrapper.
 - **`app/modules/credentials/components/credentials-manager.tsx`** — `CredentialsClient`: list (metadata only), create dialog (provider dropdown, single key/value pair per creation), delete confirmation. The value input is `type="password"`; **the value is never rendered back**.
 
 ### 7.8 `app/modules/openrouter` — model catalogue
@@ -452,7 +495,8 @@ The largest module by interaction complexity. Four sub-areas:
 | [redact.ts](lib/redact.ts) | `redactValue`, `redactGraph` (unused), `redactJson` | Recursive masking of secret-shaped keys/values; depth cap 12 |
 | [ssrf.ts](lib/ssrf.ts) | `checkUrlSafety`, `safeFetch` | SSRF guard + per-hop redirect re-validation; see §8.6 |
 | [google-oauth.ts](lib/google-oauth.ts) | `refreshGoogleAccessToken` | Refresh-token → access-token exchange (10 s timeout) |
-| [credential-validation.ts](lib/credential-validation.ts) | `testCredential` (server action) | Owner-scoped "Test" button backend: decrypts the payload server-side then pings each provider's lightest read endpoint (GitHub `/user`, Notion `/users/me`, Telegram `getMe`, OpenRouter `/credits`, OpenAI `/models`, Anthropic `/models`, Google `models`, Google Calendar refresh+calendarList). Never returns secret material. Wired nowhere yet — the credentials UI has no caller as of this analysis |
+| [credential-validation.ts](lib/credential-validation.ts) | `testCredential` (server action) | Owner-scoped "Test" button backend: decrypts the payload server-side then pings each provider's lightest read endpoint (GitHub `/user`, Notion `/users/me`, Telegram `getMe`, OpenRouter `/credits`, OpenAI `/models`, Anthropic `/models`, Google `models`, Google Calendar refresh+calendarList). Never returns secret material. **Now wired**: called by `testWorkspaceCredential` ([credentials/actions:66](app/modules/credentials/actions/index.ts#L66)) from the manager's Test button ([credentials-manager.tsx:121-128](app/modules/credentials/components/credentials-manager.tsx#L121)) |
+| [credentials-cache.ts](lib/credentials-cache.ts) *(new)* | `listCredentialsCached` | `"use cache"` wrapper over `listCredentials`, tagged `credentials:{userId}`, `cacheLife("dashboard")`; keeps the cache-free vault module directly testable |
 | [highlighter.tsx](lib/highlighter.tsx) | `loadHighlighter`, `highlightCode` | Shiki wrapper — **unused by app code** (see §22) |
 | [utils.ts](lib/utils.ts) | `cn` | Re-exports `cn` from the `cn` package |
 
@@ -574,22 +618,22 @@ Key subtleties:
 
 ### 8.4 Server actions — workflows
 
-All in [app/modules/workflows/actions/index.ts](app/modules/workflows/actions/index.ts). Pattern: `requireAuth()` → owner-scoped Prisma query → `redactValue` on graph/IO → return.
+All in [app/modules/workflows/actions/index.ts](app/modules/workflows/actions/index.ts). Pattern: `requireAuth()` → owner-scoped Prisma query *or* cached read keyed by `userId` → `redactValue` on any graph/IO leaving the server → `updateTag` on writes. Line numbers below are for the **current working tree** (they differ from `HEAD` because the cache layer was inserted).
 
 | Function | Line | Notes |
 |---|---|---|
-| `getWorkflows` | [:11](app/modules/workflows/actions/index.ts#L11) | `findMany` + last `Execution` (take: 1); redacted |
-| `getWorkflow(id)` | [:32](app/modules/workflows/actions/index.ts#L32) | `findFirst` scoped `{id, userId}` — cross-user access returns null → 404 page |
-| `createWorkflow(name?)` | [:52](app/modules/workflows/actions/index.ts#L52) | `create` → `revalidatePath("/")` → `redirect('/workflows/{id}')` (redirect throws NEXT_REDIRECT — not an error) |
-| `renameWorkflow` | [:61](app/modules/workflows/actions/index.ts#L61) | `updateMany` scoped; `ok:false` on throw; empty name → `"untitled workflow"` |
-| `deleteWorkflow` | [:76](app/modules/workflows/actions/index.ts#L76) | `deleteMany` scoped; redirects home (no revalidate — redirect renders fresh) |
-| `getWorkflowStats` | [:86](app/modules/workflows/actions/index.ts#L86) | Two `groupBy` queries in `Promise.all`; 7-day window; `runs7d` sums all statuses, `failed7d` counts `ERROR` |
-| `saveWorkflowGraph` | [:109](app/modules/workflows/actions/index.ts#L109) | `updateMany({id, userId})`; data cast `as never` (Prisma JSONB); errors logged, `{ok:false}` returned |
-| `toggleActive` | [:129](app/modules/workflows/actions/index.ts#L129) | Boolean flag only — **activation has no side effects** (schedules/triggers resolve it at dispatch time) |
-| `triggerWorkflow` | [:145](app/modules/workflows/actions/index.ts#L145) | Manual run; throws if workflow missing; returns `executionId` |
-| `getExecutions(limit=25)` | [:161](app/modules/workflows/actions/index.ts#L161) | Latest N runs with workflow names |
-| `getExecution(id)` | [:180](app/modules/workflows/actions/index.ts#L180) | Scoped; redacted `data` + steps |
-| `retryExecution` | [:210](app/modules/workflows/actions/index.ts#L210) | Re-dispatch with stored `execution.data` and original trigger; links chain via `retryOfId`; redirect to the new run |
+| `getWorkflows` | [:16](app/modules/workflows/actions/index.ts#L16) | Delegates to cached `getWorkflowsByUserId` (last `Execution` take:1; redacted inside the cache) |
+| `getWorkflow(id)` | [:22](app/modules/workflows/actions/index.ts#L22) | `findFirst` scoped `{id, userId}` — cross-user access returns null → 404 page |
+| `createWorkflow(name?)` | [:42](app/modules/workflows/actions/index.ts#L42) | `create` → `revalidatePath("/")` + `updateTag(workflows\|stats)` → `redirect('/workflows/{id}')` (NEXT_REDIRECT is not an error) |
+| `renameWorkflow` | [:53](app/modules/workflows/actions/index.ts#L53) | `updateMany` scoped; `ok:false` on throw; empty name → `"untitled workflow"`; invalidates `workflows:{userId}` |
+| `deleteWorkflow` | [:69](app/modules/workflows/actions/index.ts#L69) | `deleteMany` scoped; invalidates `workflows`/`stats`; redirects home |
+| `getWorkflowStats` | [:81](app/modules/workflows/actions/index.ts#L81) | Cached `getWorkflowStatsByUserId`; two `groupBy`s in `Promise.all`, 7-day window |
+| `saveWorkflowGraph` | [:86](app/modules/workflows/actions/index.ts#L86) | `updateMany({id, userId})`; data cast `as never` (JSONB); logs errors → `{ok:false}`; invalidates `workflows:{userId}` |
+| `toggleActive` | [:107](app/modules/workflows/actions/index.ts#L107) | Boolean flag only — **no side effects** (webhooks resolve `active` at dispatch); invalidates `workflows`/`stats` |
+| `triggerWorkflow` | [:125](app/modules/workflows/actions/index.ts#L125) | Manual run; throws if workflow missing; invalidates `executions`/`stats`; returns `executionId` |
+| `getExecutions(limit=25)` | [:143](app/modules/workflows/actions/index.ts#L143) | Cached `getExecutionsByUserId`; metadata-only select |
+| `getExecution(id)` | [:149](app/modules/workflows/actions/index.ts#L149) | Scoped; redacted `data`, steps and `error`; returns `retries` |
+| `retryExecution` | [:178](app/modules/workflows/actions/index.ts#L178) | Re-dispatch with stored `execution.data` + original trigger; links chain via `retryOfId`; invalidates `executions`/`stats`; redirect to new run |
 
 **`dispatchExecution`** ([dispatch-execution.ts](app/modules/workflows/lib/dispatch-execution.ts)) — the single funnel every run passes through:
 
@@ -669,14 +713,16 @@ Applied at: workflow retrieval (`getWorkflows`, `getWorkflow`), execution retrie
 3. On change: clear any pending debounce, flip status to `saving`, and after `delay` call `saveWorkflowGraph` with the *canonical* (not live) objects; status → `saved`/`error`.
 4. Empty graph disables saving (`enabled: nodes.length > 0 || edges.length > 0`) — deleting your last node does not persist `[]`.
 
-**`useExecutionRealtime(executionId, setOverlay)`** ([use-execution.ts:41-73](app/modules/canvas/hooks/use-execution.ts#L41))
-Builds `executionChannel({executionId})`; `useRealtime({ enabled, channel, topics: ["node-status"], token: () => fetch("/api/realtime-token?executionId=…") })`. On every delta message of topic `node-status`, `applyNodeStatus` merges into the overlay (`errorMessage` preserved across status transitions). Returns `{ connectionStatus, runStatus }`.
+**`overlaysEqual(a, b)`** ([use-execution.ts:36-46](app/modules/canvas/hooks/use-execution.ts#L36)) — new in the working tree. Compares overlay key sets and each `{status, errorMessage}` pair; both the realtime handler ([:85-88](app/modules/canvas/hooks/use-execution.ts#L85)) and the poller ([:60-64](app/modules/canvas/hooks/use-execution-poll.ts#L60)) return the *previous* object when nothing changed. This stops a live run from re-rendering the canvas, inspector and palette on every duplicated event/tick — a real performance fix, not cosmetics.
 
-**`useExecutionPoll({executionId, workflowId, enabled, setOverlay})`** ([use-execution-poll.ts:22-74](app/modules/canvas/hooks/use-execution-poll.ts#L22))
-While `enabled` (no realtime connection): immediate `tick()`, then re-arm every 1200 ms; on non-OK response or thrown error, back off to 2500 ms; stops permanently on terminal status (`SUCCESS|ERROR`). Merges steps into the same overlay shape. **Note:** overlay keys from realtime are per-node as events arrive; the poller replaces `next` wholesale per tick but spreads over `current`, so realtime data is not clobbered ([:58](app/modules/canvas/hooks/use-execution-poll.ts#L58)).
+**`useExecutionRealtime(executionId, setOverlay)`** ([use-execution.ts:58-93](app/modules/canvas/hooks/use-execution.ts#L58))
+Builds `executionChannel({executionId})`; `useRealtime({ enabled, channel, topics: ["node-status"], token: () => fetch("/api/realtime-token?executionId=…"), key: executionId })`. When no id exists it subscribes to the inert `execution:idle` channel. On every delta message of topic `node-status`, `applyNodeStatus` merges into the overlay (`errorMessage` preserved across status transitions). Returns `{ connectionStatus, runStatus }`.
 
-**`ExecutionOverlayProvider`** ([execution-context.tsx:37-127](app/modules/canvas/components/execution-context.tsx#L37))
-Owns `executionId | null`; wires realtime + poll; computes `runState` — poll wins when not `idle`, else maps `realtimeStatus.runStatus` (`running→running`, `completed→success`, `failed|cancelled→error`). On mount, GETs the snapshot **without** `executionId` and adopts the latest run — so a refresh mid-run restores visuals (steps render `running/success/error` immediately). If that latest run is `RUNNING`, the provider subscribes to it; otherwise it only paints the terminal state (no subscription — `setExecutionId` untouched).
+**`useExecutionPoll({executionId, workflowId, enabled, setOverlay})`** ([use-execution-poll.ts:23-85](app/modules/canvas/hooks/use-execution-poll.ts#L23))
+While `enabled` (no realtime connection): immediate `tick()`, then re-arm every 1200 ms; on non-OK response or thrown error, back off to 2500 ms; stops permanently on terminal status (`SUCCESS|ERROR`). Merges steps into the same overlay shape with `overlaysEqual` bail-out. **Note:** realtime keys are per-node as events arrive; the poller spreads `next` over `current`, so realtime data is not clobbered.
+
+**`ExecutionOverlayProvider({workflowId})`** ([execution-context.tsx:37-140](app/modules/canvas/components/execution-context.tsx#L37))
+Owns `executionId | null`; wires realtime + poll; computes `runState` — poll wins when not `idle`, else maps `realtimeStatus.runStatus` (`running→running`, `completed→success`, `failed|cancelled→error`). On mount, GETs the snapshot **without** `executionId` and adopts the latest run — so a refresh mid-run restores visuals. If that latest run is `RUNNING`, the provider subscribes to it; otherwise it only paints the terminal state. The mount effect now uses a `cancelled` flag instead of aborting the fetch: an `AbortController` produced an `AbortError` that the dev overlay flagged as unhandled (source comment at [:70-72](app/modules/canvas/components/execution-context.tsx#L70)). `startRun(id)` calls `triggerWorkflow`, clears the overlay and sets the new `executionId`.
 
 **`useSaveStatus` / `SaveStatusProvider`** — minimal `"idle" | "saving" | "saved" | "error"` context; `useSaveStatus` throws outside the provider (intentional — fail loud on misuse).
 
@@ -824,6 +870,114 @@ classDiagram
 
 LangGraph merges `nodeResults` across parallel/sequential nodes via `{...prev, ...next}` ([state.ts:13-17](app/modules/engine/lib/state.ts#L13)); `item`/`branch` use `next ?? prev` — so an executor returning a falsy `branch` keeps the previous one (this is what preserves IF routing across intervening nodes).
 
+
+### 8.12 Function-by-function logic ledger — where it runs, why it exists, what it does
+
+Everything below was read directly from the current source. For each function the table answers three questions: **where** it executes (RSC, server action, route handler, client component, or engine), **why** it exists (the concrete problem it solves), and **what it actually does** (steps, callees, side effects, guards). Functions that already have a full line-by-line walkthrough in §8.1–8.9 are cross-referenced instead of repeated. Where a function contains its own fix for an earlier problem, the ledger points to §24.
+
+#### 8.12.1 Identity and route gates — `app/modules/auth/actions`, `app/(auth)`
+
+| Function (source) | Where & why it exists | What it actually does |
+|---|---|---|
+| `getCurrentUser` ([auth/actions:8](app/modules/auth/actions/index.ts#L8)) | RSC pages and every server action; the single identity source for ~20 callers. | Calls `auth.api.getSession({ headers: await headers() })` and returns `session?.user ?? null`. It is wrapped in React `cache()`, so a render tree that asks five times reads the session **once per request**. It never redirects — policy lives in the two guards below. |
+| `requireAuth` ([:15](app/modules/auth/actions/index.ts#L15)) | Entry guard of every mutation/query action; converts "maybe logged in" into a typed user. | `await getCurrentUser()`; if null, `redirect('/sign-in')` — which *throws* `NEXT_REDIRECT` rather than returning an error value. With a user it returns the object so the caller can scope Prisma queries by `user.id`. |
+| `requireUnAuth` ([:24](app/modules/auth/actions/index.ts#L24)) | `/sign-in` only; stops a signed-in user from seeing the auth card. | Inverse guard: `redirect('/')` when a session exists, otherwise returns `undefined`. |
+| `signIn` ([:32](app/modules/auth/actions/index.ts#L32)) | Server action that starts OAuth without navigating away from the action itself. | `auth.api.signInSocial({ provider, callbackURL, disableRedirect: true, headers })` → returns `result.url` for the client to follow. **No app caller today** — the form uses `authClient.signIn.social` directly (§22.4). |
+| `signOut` ([:44](app/modules/auth/actions/index.ts#L44)) | Server action; session revocation **plus** browser cookie cleanup. | `auth.api.signOut({headers})` deletes the DB session row; then `cookies().delete(name)` runs for six names (three cookie names × plain/`__Secure-` variants); then `redirect('/sign-in')`. The explicit sweep fixes a redirect loop — see §24 W1. |
+| `firstParam` / `safeCallbackURL` ([sign-in/page:14](app/(auth)/sign-in/page.tsx#L14), [:18](app/(auth)/sign-in/page.tsx#L18)) | RSC, inside the sign-in Suspense gate. `searchParams` is typed `string \| string[] \| undefined`; `callbackURL` is attacker-controlled query data. | `firstParam` unwraps arrays to `value[0]`. `safeCallbackURL` accepts only values beginning with a single `/` and rejects `//host` (protocol-relative open redirect); anything else becomes `/`. |
+| `SigninPage` / `SigninGate` / `SignInSkeleton` ([:49](app/(auth)/sign-in/page.tsx#L49), [:63](app/(auth)/sign-in/page.tsx#L63), [:26](app/(auth)/sign-in/page.tsx#L26)) | RSC; Cache Components forbid request-dependent data outside Suspense. | The page is synchronous and renders `<Suspense fallback={<SignInSkeleton/>}>`. The async `SigninGate` awaits `requireUnAuth()` and `searchParams`, sanitizes the callback, and renders `SigninForm`. |
+| `SigninForm`, `validate`, `handleSocialSignIn`, `handleEmailSubmit`, `switchMode` ([sign-in-form:86](app/modules/auth/components/sign-in-form.tsx#L86), [:201](app/modules/auth/components/sign-in-form.tsx#L201), [:180](app/modules/auth/components/sign-in-form.tsx#L180), [:219](app/modules/auth/components/sign-in-form.tsx#L219), [:172](app/modules/auth/components/sign-in-form.tsx#L172)) | Client; owns all auth UI state and all better-auth browser calls. | `validate` checks name on sign-up, `email.includes("@")`, password ≥ 8, confirm match. `handleEmailSubmit` prevents default, records field errors, focuses the error summary (accessibility fix at [:157-161](app/modules/auth/components/sign-in-form.tsx#L157)), calls `authClient.signIn.email` or `.signUp.email`, then `router.push(callbackURL)`. `handleSocialSignIn` calls `authClient.signIn.social` with a per-provider spinner. Two `useGSAP` effects animate the segmented pill and card entrance and short-circuit on `prefers-reduced-motion`. |
+
+#### 8.12.2 Graph plumbing — `app/modules/canvas/lib`
+
+| Function (source) | Where & why it exists | What it actually does |
+|---|---|---|
+| `isPlainObject`, `isValidNode`, `isValidEdge` ([parse-graph:3](app/modules/canvas/lib/parse-graph.ts#L3), [:7](app/modules/canvas/lib/parse-graph.ts#L7), [:21](app/modules/canvas/lib/parse-graph.ts#L21)) | Client and engine. Trust boundary for JSON read from Postgres. | Structural type guards: plain object = object, non-null, non-array; a valid node needs string `id`/`type`, numeric `position.x/y`, and a data object with string `nodeType`; a valid edge needs string `id`/`source`/`target`. Invalid entries are **filtered out**, never thrown. |
+| `parseNodes` ([:30](app/modules/canvas/lib/parse-graph.ts#L30)) | Editor mount + engine start. Reconstructs a canonical graph from stored JSON. | Filters with `isValidNode`, then rebuilds each node from scratch — only `id`, `type`, `position`, and a sanitized `data` (`label`, `nodeType`, string-only `config`, `status`). This deliberately drops XYFlow interaction fields (`selected`, `dragging`, `measured`, `zIndex`) left by older saves — see §24 W5. |
+| `parseEdges` / `parseWorkflowGraph` ([:52](app/modules/canvas/lib/parse-graph.ts#L52), [:66](app/modules/canvas/lib/parse-graph.ts#L66)) | Editor + engine. | `parseEdges` filters and re-emits the seven edge fields with `type` defaulting to `"workflow"`. `parseWorkflowGraph` simply pairs both parsers for `runWorkflow`. |
+| `serializeNodes` / `serializeEdges` ([:70](app/modules/canvas/lib/parse-graph.ts#L70), [:74](app/modules/canvas/lib/parse-graph.ts#L74)) | Autosave diff gate. | Project live XYFlow objects down to exactly the persisted shape; `useAutosave` stringifies these and compares to a baseline, so clicking/selecting never writes. |
+| `createWorkflowNode` ([create-node:4](app/modules/canvas/lib/create-node.ts#L4)) | Palette click / canvas drop. | Builds a fresh `WorkflowNode` with `crypto.randomUUID()`, the given XYFlow position, and registry defaults; `ai` nodes default `config.provider = "openrouter"` so the model picker works immediately. |
+| `createWorkflowEdge` ([edge-types:4](app/modules/canvas/lib/edge-types.ts#L4)) | XYFlow `onConnect`. | Builds an edge with id `edge-{source}-{target}-{sourceHandle}-{targetHandle}` and `type: "workflow"`; the handle in the id is what makes IF/Switch routing survive a save/reload. |
+
+#### 8.12.3 Canvas orchestration and live status — `app/modules/canvas`
+
+| Function (source) | Where & why it exists | What it actually does |
+|---|---|---|
+| `subscribePaletteCollapsed`, `getPaletteCollapsedSnapshot`, `getPaletteCollapsedServerSnapshot` ([workflow-builder:22](app/modules/canvas/components/workflow-builder.tsx#L22), [:31](app/modules/canvas/components/workflow-builder.tsx#L31), [:39](app/modules/canvas/components/workflow-builder.tsx#L39)) | Client; React `useSyncExternalStore` bridge for a localStorage preference. | Subscribe to a custom `coralframe:palette-collapsed-change` event **and** the native `storage` event (cross-tab sync); snapshot reads localStorage with a try/catch for private mode; server snapshot is always `false` so SSR/hydration agree. |
+| `WorkflowBuilderInner` + `addNodeAtCenter`, `updateNode`, `removeNode`, `togglePaletteCollapsed` ([workflow-builder:41](app/modules/canvas/components/workflow-builder.tsx#L41), [:105](app/modules/canvas/components/workflow-builder.tsx#L105), [:127](app/modules/canvas/components/workflow-builder.tsx#L127), [:138](app/modules/canvas/components/workflow-builder.tsx#L138), [:163](app/modules/canvas/components/workflow-builder.tsx#L163)) | Client orchestrator; owns XYFlow state and all editor interactions. | `addNodeAtCenter` computes the visible canvas center from rail widths (64/288 left, 320 right), adds a deterministic 28 px cascade per drop so nodes never stack invisibly. `updateNode` shallow-merges `data`; `removeNode` deletes the node **and** every edge touching it, then deselects. `togglePaletteCollapsed` writes localStorage and dispatches the custom event. Selection deletion and inspector reopening use render-time `prev*` state reconciliation instead of `setState` in effects (§24 W7). |
+| `Canvas`, `onConnect`, `onDrop`, `handleSelectionChange`, theme snapshots ([canvas.tsx:39](app/modules/canvas/components/canvas.tsx#L39), [:51](app/modules/canvas/components/canvas.tsx#L51), [:59](app/modules/canvas/components/canvas.tsx#L59), [:69](app/modules/canvas/components/canvas.tsx#L69), [:23](app/modules/canvas/components/canvas.tsx#L23)) | Client; the XYFlow surface. | `onConnect` appends an edge from `createWorkflowEdge`; `onDrop` reads the `application/x-coralframe-node` drag payload and converts screen → flow coordinates; `handleSelectionChange` reports a single selection or null to the builder. `useSyncExternalStore` snapshots make dark mode hydration-safe (first render always light; flips after mount). `defaultEdgeOptions` supplies the animated arrow marker that the now-thin edge component relies on. |
+| `NodeStatus`, `resolveSourceHandles`, `BaseNode.removeNode` ([base-node.tsx:11](app/modules/canvas/components/nodes/base-node.tsx#L11), [:44](app/modules/canvas/components/nodes/base-node.tsx#L44), [:79](app/modules/canvas/components/nodes/base-node.tsx#L79)) | Client; one renderer for all 13 node types. | `NodeStatus` maps `running/success/error/idle` to spinner/check/X/dot icons with `aria-label`s. `resolveSourceHandles` is the one place that knows IF has `true`/`false`, Switch derives handles from `config.cases` plus `default`, and everything else uses registry `outputs`. `BaseNode` prefers the live overlay status over persisted `data.status` and shows a hover error tooltip; its delete button calls `onPointerDown stopPropagation` so XYFlow doesn't start a drag while deleting. |
+| `upstreamSampleFields`, `setCredentialId`, `setConfigValue`, `insertToken`, credential-list effect ([node-config-panel:27](app/modules/canvas/components/node-config-panel.tsx#L27), [:86](app/modules/canvas/components/node-config-panel.tsx#L86), [:96](app/modules/canvas/components/node-config-panel.tsx#L96), [:100](app/modules/canvas/components/node-config-panel.tsx#L100), [:72](app/modules/canvas/components/node-config-panel.tsx#L72)) | Client inspector; bridges registry metadata, secret handling, and `{{token}}` insertion. | `upstreamSampleFields` walks incoming edges and collects `sampleFields` of upstream node types — so the token picker offers fields that actually exist at that point in the graph. `setCredentialId` **strips all secret-looking keys and any old `credentialId`** before attaching the new reference; that's how switching credentials cannot leave a stale inline token behind. `insertToken` appends `{{token}}` to the current value. The credential list is fetched with a `cancelled` flag and failure is deliberately swallowed (inline secrets still work). |
+| `useAutosave` ([use-autosave:17](app/modules/canvas/hooks/use-autosave.ts#L17)) | Client hook; the *only* writer of graph changes. | First effect run records the canonical baseline and returns. Later runs compare serialized nodes/edges; on change they clear the pending debounce, set `saving`, and after 1.5 s call `saveWorkflowGraph` with canonical objects, then set `saved`/`error`. Full walkthrough and trade-off in §8.8 / §17 D10 / §24 W5. |
+| `applyNodeStatus`, `overlaysEqual`, `useExecutionRealtime`, `useExecutionPoll`, `ExecutionOverlayProvider`, `useExecutionOverlay` | Client; live run telemetry. Full details in §8.8. | `applyNodeStatus` merges a realtime payload; `overlaysEqual` suppresses no-op re-renders (§24 W8); `useExecutionRealtime` subscribes over WSS, `useExecutionPoll` is the 1.2 s/2.5 s DB fallback; the provider adopts the latest run on mount so a refresh keeps the live picture, and outside a provider the hook returns an inert overlay rather than throwing. |
+
+#### 8.12.4 Dashboard, navigation and controls — `app/modules/workflows/components`
+
+| Function (source) | Where & why it exists | What it actually does |
+|---|---|---|
+| `deriveCrumbs`, `TopNav` ([top-nav:36](app/modules/workflows/components/top-nav.tsx#L36), [:45](app/modules/workflows/components/top-nav.tsx#L45)) | Client; one nav instance in `(root)/layout`, another hand-configured in the editor. | `deriveCrumbs` looks up an exact path in `PATH_CRUMBS`, then falls back to prefix entries (e.g. `/executions/[id]`), else `[]` — so the editor's custom crumbs don't need a route-table entry. `TopNav` renders brand wordmark, breadcrumb trail (links for ancestors, `aria-current="page"` for the last), mode toggle, separator and `UserButton`. |
+| `NewWorkflowButton.submit` ([new-workflow-button:38](app/modules/workflows/components/new-workflow-button.tsx#L38)) | Client dialog; creates a workflow. | Guards on trimmed name, runs `createWorkflow(trimmed)` in a transition, then closes and resets the dialog. It does not navigate — the server action's `redirect` does. |
+| `WorkflowList`, `WorkflowRowItem`, `lastRun`, `relativeTime`, `absoluteTime`, `handleToggle`, `handleDelete` ([workflow-list:31](app/modules/workflows/components/workflow-list.tsx#L31), [workflow-row:72](app/modules/workflows/components/workflow-row.tsx#L72), [:60](app/modules/workflows/components/workflow-row.tsx#L60), [:64](app/modules/workflows/components/workflow-row.tsx#L64), [:84](app/modules/workflows/components/workflow-row.tsx#L84)) | Client; dashboard table. | `WorkflowList` filters rows by name in local state (no server round-trip). `lastRun` reads `executions[0]` (the action already ordered take:1). `relativeTime`/`absoluteTime` use `date-fns` (`formatDistanceToNow`, `format("PPpp")`) for hover titles. Toggle and delete run in `useTransition`; `useOptimistic` flips the switch instantly and the error banner appears if `toggleActive` returns `ok:false`. |
+| `RenameWorkflow`, `commit`, `cancel` ([rename-workflow:11](app/modules/workflows/components/rename-workflow.tsx#L11), [:49](app/modules/workflows/components/rename-workflow.tsx#L49), [:64](app/modules/workflows/components/rename-workflow.tsx#L64)) | Client; inline name editing in both dashboard and editor nav. | A render-time `prevName` check syncs local input when the server prop changes; `commit` trims, skips no-op saves, applies an optimistic name, calls `renameWorkflow`, and shows a banner on failure. `cancel` restores the prop name. |
+| `StatValue` ([stat-value.tsx:10](app/modules/workflows/components/stat-value.tsx#L10)) | Client; dashboard counters. | `gsap.registerPlugin(useGSAP)` at module scope; a `gsap.to` tween animates a plain `{n:0}` object to `value` over 0.9 s with staggered delay, writing `el.textContent` in `onUpdate`. Reduced-motion users get the final number immediately. Direct DOM writes bypass React intentionally (a counter is presentational). |
+| `WorkflowRunButton`, `WorkflowEditor` ([workflow-editor.tsx:31](app/modules/workflows/components/workflow-editor.tsx#L31), [:75](app/modules/workflows/components/workflow-editor.tsx#L75)) | Client; editor chrome and run control. | `WorkflowRunButton` calls `startRun` from the overlay context inside `useTransition`, catches transport errors into a banner. `WorkflowEditor` owns activation (`useOptimistic`), delete confirmation dialog, `SaveIndicator`, and passes explicit breadcrumbs + right-side controls to `TopNav`. Providers wrap everything (§6). |
+| `RetryExecutionButton` ([retry-button.tsx:10](app/(root)/executions/[id]/retry-button.tsx#L10)) | Client; execution detail page. | Calls `retryExecution(id)` in a transition; the action redirects to the new run, so there is no local navigation logic. |
+| `DashboardRail`, `SaveIndicator`, `SaveStatusProvider`, `FieldPicker`, `CanvasEmptyState` | Client chrome/helpers; see §7.2/§7.6 for responsibilities. | Rail maps `usePathname()` to active icon; `SaveIndicator` subscribes to `useSaveStatus()` (which throws outside its provider by design); `FieldPicker` inserts tokens; empty state offers "Add a trigger". |
+
+#### 8.12.5 Server actions, cached reads and credential actions
+
+| Function (source) | Where & why it exists | What it actually does |
+|---|---|---|
+| `getWorkflows`, `getWorkflowStats`, `getExecutions` ([workflows/actions:16](app/modules/workflows/actions/index.ts#L16), [:81](app/modules/workflows/actions/index.ts#L81), [:143](app/modules/workflows/actions/index.ts#L143)) | Server actions; dashboard reads. Resolve auth outside the cache, then delegate. | Each calls `requireAuth()` and passes **only `user.id`** into a `"use cache"` helper. No cookies/headers cross into the cache key. Return shapes are already redacted (graph inside the cached helper; metadata-only select for executions). |
+| `getWorkflowsByUserId`, `getWorkflowStatsByUserId`, `getExecutionsByUserId` ([cached-queries:16](app/modules/workflows/lib/cached-queries.ts#L16), [:38](app/modules/workflows/lib/cached-queries.ts#L38), [:63](app/modules/workflows/lib/cached-queries.ts#L63)) | Cached server reads; per-user tags, 30 s stale/300 s expire. | Workflows: `findMany` with latest execution, then `redactValue` on `nodes`/`edges` **inside the cache**. Stats: two `groupBy`s in `Promise.all` over a 7-day window. Executions: `findMany` selecting metadata plus `retryOfId` and workflow name. |
+| `getWorkflow`, `getExecution` ([workflows/actions:22](app/modules/workflows/actions/index.ts#L22), [:149](app/modules/workflows/actions/index.ts#L149)) | Server actions; single-record reads with ownership. | Uncached `findFirst` with `{id, userId}` or `{id, workflow: {userId}}`, including last execution / steps + retries. Both return `null` for foreign ids, which pages turn into `notFound()`. `getExecution` redacts `data`, each step's `input`/`output`/`error`. |
+| `createWorkflow`, `renameWorkflow`, `deleteWorkflow`, `toggleActive`, `saveWorkflowGraph` ([workflows/actions:42](app/modules/workflows/actions/index.ts#L42), [:53](app/modules/workflows/actions/index.ts#L53), [:69](app/modules/workflows/actions/index.ts#L69), [:107](app/modules/workflows/actions/index.ts#L107), [:86](app/modules/workflows/actions/index.ts#L86)) | Server actions; all workflow mutations. | Owner-scoped `create`/`updateMany`/`deleteMany`. Names are trimmed and empty becomes `"untitled workflow"`. Saves cast graph JSON with `as never` and log failures into `{ok:false}`. Every mutation calls `revalidatePath` for the shell and `updateTag` for the cached data (§5.5). `deleteWorkflow` and `createWorkflow` redirect; `toggleActive` has no side effects beyond the flag. |
+| `triggerWorkflow`, `retryExecution` ([workflows/actions:125](app/modules/workflows/actions/index.ts#L125), [:178](app/modules/workflows/actions/index.ts#L178)) | Server actions; the two human-initiated run starts. | Both verify ownership, then funnel through `dispatchExecution`. `triggerWorkflow` uses `"MANUAL"`; `retryExecution` reuses stored `data` + original trigger and passes `execution.id` as `retryOfId`, then redirects to the new detail page. Both invalidate `executions`/`stats` tags. |
+| `dispatchExecution` ([dispatch-execution:13](app/modules/workflows/lib/dispatch-execution.ts#L13)) | Server-only funnel for **every** run (manual, 3 webhooks, retry). | Creates `Execution(RUNNING, data: input)` then `inngest.send(workflowTriggered.create(...))`. On transport failure it closes the row `ERROR` with a human-readable `data.error` and returns `{error}` — never leaves a zombie RUNNING row, never throws (§24 W18). |
+| `listWorkspaceCredentials`, `createWorkspaceCredential`, `updateWorkspaceCredential`, `deleteWorkspaceCredential`, `testWorkspaceCredential`, `redactWorkflowGraph` ([credentials/actions:11](app/modules/credentials/actions/index.ts#L11) … [:72](app/modules/credentials/actions/index.ts#L72)) | Server actions; the vault UI's whole API. | Listing goes through the cached wrapper. Create trims name/provider and drops empty payload entries (no half-secret bags), requires ≥1 value. Update re-encrypts only when a payload is present. Delete uses owner-scoped `deleteMany`. Test delegates to `lib/credential-validation.ts`. Every write calls `updateTag('credentials:{userId}')`. `redactWorkflowGraph` has no caller (§22.4). |
+| `listCredentialsCached` ([credentials-cache:9](lib/credentials-cache.ts#L9)) | Cached metadata listing. | `"use cache"`, `cacheTag('credentials:{userId}')`, `cacheLife("dashboard")` → `listCredentials(userId)`. The vault module itself stays cache-free so unit tests can import it directly. |
+| `createWorkflowFromTemplate` ([templates/actions:14](app/modules/templates/actions/index.ts#L14)) | Server action; template instantiation. | Resolves the template id from a **static compiled registry**, creates a workflow with its nodes/edges, invalidates `workflows`/`stats`, redirects to the editor. The request supplies only the id — template content cannot be injected. |
+
+#### 8.12.6 Webhook ingress and API handlers
+
+| Function (source) | Where & why it exists | What it actually does |
+|---|---|---|
+| `safeEqual` / `sign256` ([webhook.ts:4](app/modules/workflows/lib/webhook.ts#L4), [:11](app/modules/workflows/lib/webhook.ts#L11)) | Ingress security helpers. | `safeEqual` checks byte length first, then `crypto.timingSafeEqual` — constant-time for equal-length secrets (§24 W10). `sign256` HMAC-SHA256s the **raw** body and prefixes `sha256=` to match GitHub's header format. |
+| `readJsonBody` ([webhook.ts:23](app/modules/workflows/lib/webhook.ts#L23)) | Ingress body guard. | Checks `content-length` early and then the real UTF-8 byte length after `request.text()` (defeats lying headers), throws `"Webhook body too large"` past 256 KB, best-effort `JSON.parse` with raw text fallback. |
+| `checkRateLimit` ([webhook.ts:45](app/modules/workflows/lib/webhook.ts#L45)) | Ingress abuse damping. | Fixed 60 s window per key (`generic:{id}`, `github:{id}`, `telegram:{id}`), keeps a `Map<string, number[]>` of timestamps, trims old ones, returns `{allowed, retryAfter}` used for `429 + Retry-After`. Per-process only (§14.6). |
+| `headerMap`, `queryMap`, `webhookItem`, `findTriggerNode` ([webhook.ts:63](app/modules/workflows/lib/webhook.ts#L63), [:72](app/modules/workflows/lib/webhook.ts#L72), [:85](app/modules/workflows/lib/webhook.ts#L85), [:94](app/modules/workflows/lib/webhook.ts#L94)) | Ingress shaping. | `headerMap` drops the `SENSITIVE_HEADERS` list so secrets never reach JSONB; `queryMap` flattens the URL query; `webhookItem` combines them into the canonical `{body, headers, query}` n8n-style payload; `findTriggerNode` linearly scans stored nodes for the requested `nodeType` and returns `{id, data}` or null. |
+| `handleWebhook` + five method exports ([workflow webhook route:20](app/api/webhooks/[workflowId]/route.ts#L20), [:75](app/api/webhooks/[workflowId]/route.ts#L75)) | Generic public webhook endpoint. | Rate limit → workflow lookup → `active` gate → `webhook-trigger` node → optional `x-webhook-secret` (via `resolveConfigSecret`) → optional method check → body cap → `webhookItem` → `dispatchExecution`. Returns 429/404/403/400/401/405/413/502/200. All five verbs call the same function. |
+| GitHub `POST` ([github route:13](app/api/webhooks/[workflowId]/github/route.ts#L13)) | GitHub events. | Same gates, then requires `x-github-event`, filters `config.events` and returns **204** for unsubscribed events *before* reading the body (so GitHub doesn't retry — §24 W12), verifies `X-Hub-Signature-256` on the raw body, flattens the payload with `event` + `delivery`, dispatches as `"GITHUB"`. |
+| Telegram `POST` ([telegram route:14](app/api/webhooks/[workflowId]/telegram/route.ts#L14)) | Telegram updates. | Same gates, `x-telegram-bot-api-secret-token` compare, then flattens `message ?? edited_message ?? channel_post ?? edited_channel_post ?? callback_query` into `chat_id` and `text` so downstream `{{chat_id}}`/`{{text}}` work (§16.3). |
+| `GET` ([realtime-token route:11](app/api/realtime-token/route.ts#L11)) | Browser realtime auth; mints a subscribe-only token. | Session check → `executionId` query param → ownership check `execution.findFirst({id, workflow: {userId}})` → `getClientSubscriptionToken` for `execution:{id}` / `node-status` → 401/400/404/503 JSON. |
+| `GET` ([execution-snapshot route:9](app/api/workflow/[workflowId]/execution-snapshot/route.ts#L9)) | Browser poll + mid-run refresh. | Session + workflow ownership → latest or `?executionId=` execution → steps with lowercased status and `redactValue` on input/output/error. Returns `steps: []` when no run exists. |
+| Inngest `serve` ([api/inngest/route.ts:6](app/api/inngest/route.ts#L6)) | The only background entry point. | `serve({ client, functions: [executeWorkflow] })` with `maxDuration = 300`; Inngest calls it over signed HTTPS in prod. |
+
+#### 8.12.7 Executor helpers — the small functions inside big executors
+
+| Function (source) | Where & why it exists | What it actually does |
+|---|---|---|
+| `parseHeaders` ([http-request.ts:5](app/modules/nodes/executors/http-request.ts#L5)) | HTTP node. | JSON-parses the header text, coerces every value to string; malformed JSON throws an actionable error instead of silently sending no headers. |
+| `stripQuotes` / `ifExecutor` ([if.ts:6](app/modules/nodes/executors/if.ts#L6), [:23](app/modules/nodes/executors/if.ts#L23)) | IF node; no `eval` by design. | Hand-rolled operator search (`!contains` before `contains`), split, quote stripping, numeric coercion, comparison, `branch = "true" \| "false"`. Limitations in §8.9. |
+| `parseRepo` ([github-create-issue.ts:7](app/modules/nodes/executors/github-create-issue.ts#L7)) | GitHub node. | Accepts `owner/repo` or a full `https://github.com/owner/repo[.git]` URL and returns `{owner, repo}`; both forms feed the same API call. |
+| `setByPath` / `setField` ([set-field.ts:4](app/modules/nodes/executors/set-field.ts#L4), [:31](app/modules/nodes/executors/set-field.ts#L31)) | Set Fields node. | Creates nested objects for dotted paths (`a.b.c`), ignores `#` comments, interpolates `{{tokens}}`, and merges over a shallow copy of the incoming item. |
+| `pickModel`, `resolveProviderKey`, `buildModel`, `aiExecutor` ([ai.ts:34](app/modules/nodes/executors/ai.ts#L34), [:44](app/modules/nodes/executors/ai.ts#L44), [:65](app/modules/nodes/executors/ai.ts#L65), [:83](app/modules/nodes/executors/ai.ts#L83)) | AI node; four providers behind one interface. | `pickModel` validates/selects the configured model or a per-provider default. `resolveProviderKey` implements the credential → inline → env ladder (never logs the key). `buildModel` returns the matching LangChain `BaseChatModel`. `aiExecutor` interpolates prompt/system, invokes, stringifies string-or-parts content, returns `{...item, response}` with `output: {response}` — full trace in §8.9. |
+| `interpolate` ([template.ts:1](app/modules/engine/lib/template.ts#L1)) | Every executor that reads `{{field}}`. | Dot-path walk with array indices; missing path → `""`; deliberately not an expression evaluator. Tested in `template.test.ts`. |
+| `sanitizeForJson` ([execute-node.ts:11](app/modules/engine/lib/execute-node.ts#L11), [run-workflow.ts:8](app/modules/engine/lib/run-workflow.ts#L8)) | Both engine files, duplicated. | Strips NUL and lone surrogates before JSONB writes — Postgres `json` rejects them (§24 W15). Duplication is debt (§22.8). |
+
+#### 8.12.8 Catalogue, validation, templates and OAuth helpers
+
+| Function (source) | Where & why it exists | What it actually does |
+|---|---|---|
+| `parsePrice`, `isFree`, `fetchOpenRouterModels` ([catalogue.ts:35](app/modules/openrouter/lib/catalogue.ts#L35), [:43](app/modules/openrouter/lib/catalogue.ts#L43), [:48](app/modules/openrouter/lib/catalogue.ts#L48)) | Server-only model picker backend. | `parsePrice` avoids scientific notation for tiny per-token prices via `toFixed(12)` + trailing-zero trim. `isFree` checks the `:free` id suffix or both prices being zero. `fetchOpenRouterModels` serves a 5-minute module cache, fetches the public catalogue with a 15 s timeout, normalizes entries, sorts free-first/newest-first, and on failure serves stale data with `stale:true` or a typed error (§24 W22). |
+| `getOpenRouterCatalogue` ([openrouter/actions:10](app/modules/openrouter/actions/index.ts#L10)) | Auth-gated server action wrapping the catalogue. | Calls `requireAuth()`, then `fetchOpenRouterModels()`. |
+| `formatPrice`, `providerFromId`, `formatContext`, `OpenRouterModelSelect` ([openrouter-model-select.tsx:15](app/modules/openrouter/components/openrouter-model-select.tsx#L15), [:23](app/modules/openrouter/components/openrouter-model-select.tsx#L23), [:28](app/modules/openrouter/components/openrouter-model-select.tsx#L28), [:39](app/modules/openrouter/components/openrouter-model-select.tsx#L39)) | Client picker for the AI node's `model` field. | Formats prices/context lengths for display, derives a provider label from the model id, filters all/free/paid, and degrades to a retry state when the catalogue action fails. |
+| `testCredential`, `describeGithubError` ([credential-validation.ts:15](lib/credential-validation.ts#L15)) | Server action behind the vault's Test button. | Owner-scoped row lookup → decrypt → flexible token field ladder (`apiKey ?? token ?? botToken ?? …`) → 10 s `AbortSignal.timeout` → provider-specific light read (GitHub `/user`, Notion `/users/me`, Telegram `getMe`, OpenRouter `/credits`, OpenAI/Anthropic/Google models, Google Calendar refresh+`calendarList`). Returns only `{ok}` or `{ok:false,error}` — never secret material. |
+| `refreshGoogleAccessToken` ([google-oauth.ts:10](lib/google-oauth.ts#L10)) | Calendar node and credential test. | POSTs client id/secret/refresh token to Google's token endpoint with a 10 s timeout, tolerates malformed error JSON, throws `Google token refresh failed — detail`, returns `{accessToken, expiresIn}`. |
+| `getTemplate`, `requiredProviders`, `providerLabel` ([templates.ts:277](app/modules/templates/lib/templates.ts#L277), [:282](app/modules/templates/lib/templates.ts#L282), [:305](app/modules/templates/lib/templates.ts#L305)) | Static registry; gallery + instantiate action. | `getTemplate` is a linear find over 10 compiled templates. `requiredProviders` derives needed credential providers from node types plus each AI node's configured provider — the gallery uses it to show what a template needs. `providerLabel` maps ids to human names. Template content is compiled into the app, never read from the request. |
+
+---
+
 ## 9. Function Connectivity and Dependency Graphs
 
 ### 9.1 Engine call graph (verified, not guessed)
@@ -886,6 +1040,8 @@ flowchart LR
 
 No cycles across modules at the file level. Within a module there are re-exports but no import cycles (engine imports nodes executors; nodes executors import engine `template.ts` — that is a **two-way edge between `engine` and `nodes/executors`**: `nodes/executors/*.ts` import `interpolate` from `app/modules/engine/lib/template.ts`, and `app/modules/engine/lib/execute-node.ts` imports `runNode` from `app/modules/nodes/executors/index.ts`. It is not a cycle at the *file-import* level (template.ts doesn't import executors), but the modules are mutually coupled — §22).
 
+**Cache edges (working tree):** `workflows/actions` → `workflows/lib/cached-queries` → `prisma` + `lib/redact`; `credentials/actions` → `lib/credentials-cache` → `lib/credentials`. Both cached wrappers import only `next/cache`, Prisma/vault functions and `redactValue` — they never import route handlers, cookies or client modules. Every mutation edge back to the cache is an `updateTag` call (verified list in §5.5).
+
 ### 9.4 Event/notification graph
 
 ```mermaid
@@ -936,7 +1092,8 @@ sequenceDiagram
 Details:
 
 - `app/layout.tsx` fonts/metadata run before any page code; `app/(root)/layout.tsx` is deliberately **synchronous** so Cache Components can prerender the shell; the dynamic data lives in pages under `loading.tsx`'s Suspense boundary — see the comment in [app/(root)/layout.tsx:1-6](app/(root)/layout.tsx#L1).
-- Pages that depend on the session declare `export const instant = false` ([credentials page:8](app/(root)/credentials/page.tsx#L8), executions pages, templates, workflows/[id]) — they are allowed to block navigation; the home page does not declare it (observed inconsistency, §22).
+- Pages that depend on the session declare `export const instant = false` ([credentials page:6](app/(root)/credentials/page.tsx#L6), executions pages, templates, editor page at [(editor)/workflows/[id]/page.tsx:12](app/(editor)/workflows/[id]/page.tsx#L12)) — they are allowed to block navigation; the home page does not declare it (observed inconsistency, §22).
+- **Chrome ownership moved:** `(root)/layout.tsx` now mounts `TopNav` and `DashboardRail` once for the whole group (comment at [layout.tsx:5-9](app/(root)/layout.tsx#L5)); pages are only their content column. The `(editor)` group deliberately uses its own chrome-free layout ([app/(editor)/layout.tsx:3-5](app/(editor)/layout.tsx#L3)) because the editor renders a `TopNav` with workflow-specific breadcrumbs, save indicator and run controls. `loading.tsx` is now a page-only skeleton — the shared chrome stays mounted above its Suspense boundary.
 - The proxy's security headers (`X-Frame-Options: SAMEORIGIN`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `X-DNS-Prefetch-Control`) are applied via `applySecurityHeaders` ([proxy.ts:76](proxy.ts#L76)).
 
 ### 10.2 Authentication (email/password) and session lifecycle
@@ -964,7 +1121,7 @@ sequenceDiagram
 
 ### 10.3 Creating a workflow
 
-1. Dialog `NewWorkflowButton` → `createWorkflow(name)` server action ([actions:52](app/modules/workflows/actions/index.ts#L52)).
+1. Dialog `NewWorkflowButton` → `createWorkflow(name)` server action ([actions:42](app/modules/workflows/actions/index.ts#L42)).
 2. `prisma.workflow.create({ data: { name, userId } })` — `nodes`/`edges` default to `[]`, `active=false`.
 3. `revalidatePath("/")` then **`redirect(`/workflows/${id}`)`** — control never returns to the client for a thrown NEXT_REDIRECT; the editor route renders.
 4. Editor page: `getWorkflow(id)` → ownership-scoped fetch → `redactValue` on the graph → `<WorkflowEditor><WorkflowBuilder …/>`.
@@ -987,6 +1144,7 @@ sequenceDiagram
   U-->>XY: (quiet for 1.5 s)
   AU->>SA: canonical {nodes, edges}<br/>(debounced)
   SA->>DB: UPDATE … WHERE id=? AND userId=?<br/>(updateMany — no throw on 0 rows)
+  SA->>CACHE: updateTag(workflows:{userId})<br/>(dashboard list cache invalidated)
   SA-->>AU: { ok: true } | { ok: false, error }
   AU-->>U: nav pill: "Saving…" → "All changes saved" | "Couldn't save"
 ```
@@ -1032,7 +1190,7 @@ sequenceDiagram
     E->>E: runNode(...)
     E->>DB: UPDATE step → SUCCESS|ERROR + output/error
     E->>RT: publish node-status{success|error}
-    RT-->>B: BaseNode ✓/✗, edge turns emerald/red
+    RT-->>B: BaseNode ✓/✗ (edges stay uniform — see §22.11)
   end
   E->>DB: UPDATE Execution → SUCCESS|ERROR + finishedAt + data=item
   B-->>U: chips "Running… done n" → terminal chip 5 s
@@ -1073,13 +1231,40 @@ GitHub accepts 2xx and 204 (filtered) as delivered; anything else triggers retri
 
 ### 10.8 Retry of a failed execution
 
-`retryExecution` ([actions:210](app/modules/workflows/actions/index.ts#L210)) finds the execution, re-dispatches with the stored `execution.data` and the original `execution.trigger`, and passes **`execution.id` as the new run's `retryOfId`** — so retries form a first-class linked chain (`Execution.retryOfId`, a self-relation added by migration `20261115210441_add_execution_retry_of`). It is a fresh whole-graph replay, not a resume: all steps re-execute, and the new row records its provenance.
+`retryExecution` ([actions:178](app/modules/workflows/actions/index.ts#L178)) finds the execution, re-dispatches with the stored `execution.data` and the original `execution.trigger`, and passes **`execution.id` as the new run's `retryOfId`** — so retries form a first-class linked chain (`Execution.retryOfId`, a self-relation added by migration `20261115210441_add_execution_retry_of`). It is a fresh whole-graph replay, not a resume: all steps re-execute, and the new row records its provenance.
 
 Plumbings added for this: `dispatchExecution` accepts an optional 4th argument `retryOfId` ([dispatch-execution.ts](app/modules/workflows/lib/dispatch-execution.ts)), `getExecutions` selects `retryOfId` for the list, and `getExecution` now also returns `execution.retries` (recent retries, status/startedAt). **As of this analysis the chain is not yet rendered in the Executions UI** — the schema, plumbing and redacted shape are in place; the surface work is pending. Behavioral note that still applies: after a SUCCESS, `execution.data` holds the final payload — retrying a *succeeded* run re-feeds that final item as input (after a failure, `data` is untouched and holds the trigger input). This asymmetry survives the retry-of work.
 
 ### 10.9 Template instantiation
 
 `UseTemplateButton` → `createWorkflowFromTemplate(templateId)` ([templates/actions:14](app/modules/templates/actions/index.ts#L14)) → `getTemplate(id)` (static registry) → `prisma.workflow.create` with the template's node/edge JSON → `revalidatePath("/")` → redirect to the editor. No credentials travel; templates carry placeholder config only.
+
+
+### 10.10 Minute-by-minute: what actually runs, in order
+
+The sequence diagrams above show *who* talks to whom. This table shows the same manual run as a **timeline of execution** — the order in which real functions fire, with the data handed from one to the next. Offsets are illustrative human-time, not measured benchmarks; the ordering is verified from the call graph in §9.
+
+| Moment | Layer / module | Function that executes | Data passed in → out |
+|---|---|---|---|
+| T+0.0 s | Client editor | `WorkflowRunButton.handleRun` → `startRun(workflowId)` ([workflow-editor.tsx:36](app/modules/workflows/components/workflow-editor.tsx#L36)) | click → `startTransition` with the workflow id |
+| T+0.01 s | Client overlay | `ExecutionOverlayProvider.startRun` ([execution-context.tsx:105](app/modules/canvas/components/execution-context.tsx#L105)) | clears overlay, sets local `executionId` after the action resolves |
+| T+0.02 s | Server action | `triggerWorkflow` → `requireAuth()` → owner-scoped `findFirst` ([workflows/actions:125](app/modules/workflows/actions/index.ts#L125)) | cookie → `user.id` → workflow row or `Error("Workflow not found")` |
+| T+0.05 s | Dispatch | `dispatchExecution(workflowId, "MANUAL")` ([dispatch-execution.ts:13](app/modules/workflows/lib/dispatch-execution.ts#L13)) | creates `Execution(RUNNING)` → row id |
+| T+0.06 s | Inngest client | `inngest.send(workflowTriggered.create(...))` | `{workflowId, executionId, trigger, input}` → event enqueued; on failure the row is closed `ERROR` and a message bubbles to the banner |
+| T+0.1 s | Invalidation | `updateTag('executions:{userId}')`, `updateTag('stats:{userId}')` | tags only — no user data crosses the cache boundary |
+| T+0.2 s | Inngest serve | `executeWorkflow` → `step.run("run-workflow", () => runWorkflow(executionId))` ([execute-workflow.ts:5](app/modules/inngest/functions/execute-workflow.ts#L5)) | execution id → LangGraph run |
+| T+0.25 s | Engine load | `prisma.execution.findUniqueOrThrow({include:{workflow:true}})` ([run-workflow.ts:14](app/modules/engine/lib/run-workflow.ts#L14)) | id → `{data, workflow.nodes, workflow.edges}` |
+| T+0.26 s | Parse | `parseWorkflowGraph` → `parseNodes`/`parseEdges` | raw JSON → canonical typed graph (bad entries dropped) |
+| T+0.27 s | Compile | `compileWorkflow` → `findTrigger`, `addNode(actions)`, conditional/static edges, terminals → `END` | graph → runnable `StateGraph` |
+| T+0.3 s | Invoke | `app.invoke({item: execution.data ?? {}, branch: "", nodeResults: {}})` | trigger payload seeds `item` |
+| Per node | Engine step | `executeCanvasNode` → INSERT `ExecutionStep(RUNNING)` → `publishNodeStatus(running)` → `runNode` → UPDATE step → `publishNodeStatus(success\|error)` | `state.item` → executor `{item, branch, output}` → next `state.item` |
+| Live | Client overlay | `useExecutionRealtime` delta → `applyNodeStatus` → `overlaysEqual` guard → `BaseNode` glyph | `{nodeId,status,error}` → canvas repaint; edges stay uniform (§22.11) |
+| Fallback | Client poll | `useExecutionPoll` snapshot fetch every 1.2 s (2.5 s on error) | `ExecutionStep` rows → same overlay; stops at terminal |
+| End | Engine | `runWorkflow` UPDATE `Execution(SUCCESS\|ERROR, finishedAt, data=final item)` | final payload → durable record for Executions UI / retry |
+| End +5 s | Client | terminal chip auto-dismiss ([workflow-builder.tsx:70](app/modules/canvas/components/workflow-builder.tsx#L70)) | `runState` → chip removed |
+
+**Autosave, minute by minute:** edit → XYFlow mutates node objects → each render `useAutosave` canonicalizes and compares → 1.5 s of quiet → `saveWorkflowGraph` → owner-scoped `updateMany` → `updateTag('workflows:{userId}')` → nav pill shows `saved`. A second edit inside the 1.5 s window cancels the first timer; only the final canonical graph is written. The full per-line explanation is in §8.8, the diff-gate rationale in §17 D10.
+
 
 ## 11. API and Communication Flows
 
@@ -1247,7 +1432,7 @@ Prisma 7 doesn't use `url = env(...)` in the datasource block; connection comes 
 
 ## 13. State Management and Data Flow
 
-CoralFrame uses **four** distinct state systems, deliberately kept disjoint:
+CoralFrame uses **five** distinct state systems, deliberately kept disjoint (plus a cached server-read layer that is a *view* of system #1, not a sixth source of truth):
 
 ```mermaid
 flowchart TB
@@ -1256,14 +1441,16 @@ flowchart TB
   C["3. Persisted-graph mirror<br/>(autosave canonical serialization)"]
   D["4. Ephemeral run overlay<br/>(ExecutionOverlayContext)"]
   E["5. UI chrome state<br/>(panel open, palette collapsed, theme)"]
+  F["Cached read layer<br/>'use cache' + tags (view of #1)"]
 
   A -->|initialNodes/edges props| B
   B -->|canonical serialize, 1.5s debounce| C -->|UPDATE| A
-  D -->|colors| B
+  D -->|node status glyphs| B
   E -->|localStorage / contexts| B
+  A -->|userId-keyed tagged reads| F -->|redacted props| A
 ```
 
-1. **Server state** — the source of truth. Pages fetch via `prisma` (RSC) or server actions; redaction applied at the boundary; `revalidatePath` controls freshness after mutations (used by rename/toggle/create/delete; **not used by autosave** — the editor keeps its own client state).
+1. **Server state** — the source of truth. Pages fetch via `prisma` (RSC) or server actions; redaction applied at the boundary; `revalidatePath` controls shell freshness after mutations and `updateTag` controls cached-data freshness (both used by rename/toggle/create/delete; **neither is used by autosave on the RSC path** — the editor keeps its own client state and only invalidates the workflow-list tag). Read-heavy lists are served from the cached layer (§5.5) with a 30 s stale window and per-user tags.
 2. **Canvas state** — XYFlow's `useNodesState`/`useEdgesState`. Ephemeral interaction fields (`selected`, `dragging`, `measured`) live here and never persist (strip on serialize/parse).
 3. **Autosave mirror** — refs `serialized`/`serializedEdges` hold the last-known-server JSON; the diff gate is `!==` on strings. This is the entire consistency mechanism between #1 and #2: no CRDT, no versioning, no conflict detection — last tab to save wins.
 4. **Execution overlay** — `useState` in `ExecutionOverlayProvider`, Context-distributed. Written by realtime handler and poller; read by nodes/edges/panel/builder-chips. **Never persisted** (by design: it'd thrash autosave, and it's reconstructible from `ExecutionStep`).
@@ -1416,9 +1603,9 @@ No cron/scheduled sweep, no outbox, no queue for webhook retries (GitHub retries
 
 The webhook route flattens `message ?? edited_message ?? channel_post ?? edited_channel_post ?? callback_query` into `{...update, message, chat_id, text}` — this is what makes `{{chat_id}}` and `{{text}}` work in the Telegram Send node after a Telegram trigger without extra mapping steps. `callback_query.data` is mapped to `text` so button presses behave like messages.
 
-### 16.4 Credential validation endpoints (new, unwired)
+### 16.4 Credential validation endpoints (now wired in the working tree)
 
-`lib/credential-validation.ts` (server action `testCredential`) validates stored credentials against the lightest official read endpoint per provider — GitHub `GET /user`, Notion `GET /v1/users/me`, Telegram `getMe`, OpenRouter `GET /credits`, OpenAI `GET /models`, Anthropic `GET /v1/models` (with `anthropic-version: 2023-06-01`), Google `models?key=`, and Google Calendar (exchange refresh token, then `calendarList` read). Owner-scoped, decrypts server-side, returns only ok/error text — no secret values ever leave the server. **No caller exists yet**; the credentials UI has no "Test" button in this snapshot.
+`lib/credential-validation.ts` (server action `testCredential`) validates stored credentials against the lightest official read endpoint per provider — GitHub `GET /user`, Notion `GET /v1/users/me`, Telegram `getMe`, OpenRouter `GET /credits`, OpenAI `GET /models`, Anthropic `GET /v1/models` (with `anthropic-version: 2023-06-01`), Google `models?key=`, and Google Calendar (exchange refresh token, then `calendarList` read). Owner-scoped, decrypts server-side, returns only ok/error text — no secret values ever leave the server. **Now wired in the working tree:** `testWorkspaceCredential` ([credentials/actions:66](app/modules/credentials/actions/index.ts#L66)) calls it, and `CredentialsClient`'s Test button ([credentials-manager.tsx:121-128](app/modules/credentials/components/credentials-manager.tsx#L121)) calls that action with a running/ok/error state per row.
 
 ### 16.5 GitHub specifics
 
@@ -1471,7 +1658,10 @@ Each entry: approach **(A)** · what it solves **(P)** · evidence **[tags]** ·
 (P) Deterministic debugging; per-step DB rows make post-mortems trivial. (T) No fan-out concurrency within a run (LangGraph could); latency bound = Σ node latencies; long AI calls hold the function (maxDuration 300).
 
 **D15 — `instant = false` opt-outs instead of disabling Cache Components.**
-(P) Keep prerendered shells for navigations, exempt only session-dependent pages — [Doc] comment in (root)/layout and `instant` docs. (T) The home page missed the opt-out (§22); CI-time validation would catch drift (framework has level `'warning'` only today).
+(P) Keep prerendered shells for navigations, exempt only session-dependent pages — [Doc] comment in `(root)/layout` and `instant` docs. The working tree also moved `TopNav`/`DashboardRail` into that layout so the prerendered shell stays mounted across navigations. (T) The home page missed the opt-out (§22); CI-time validation would catch drift (framework has level `'warning'` only today).
+
+**D16 — Tag-based server caching for dashboard reads, session resolved outside the cache.**
+(P) The dashboard reads the same three list queries on every navigation; hitting Postgres each time is wasteful, but caching session-dependent data by cookie is both unsafe and impossible during prerender. Solution: the server action authenticates first, then calls `"use cache"` functions keyed only by `userId`; each is tagged per tenant, uses the `dashboard` `cacheLife` profile, and mutations call `updateTag` with the same tags. (A) [Impl] [`cached-queries.ts`](app/modules/workflows/lib/cached-queries.ts), [`credentials-cache.ts`](lib/credentials-cache.ts), `updateTag` calls in workflow/credential/template actions, `cacheLife.dashboard` + `staleTimes.dynamic` in [`next.config.ts`](next.config.ts). Comments in the new files state the intent explicitly ("the cached scope never sees cookies/headers", "the vault module stays cache-free — tests import it directly"). (Alt) `unstable_cache`/`revalidateTag` (older API), caching whole RSC pages, React `cache()` per request only (no cross-request reuse), or no cache at all. (T) Up to 30 s of staleness is accepted for reads that didn't originate from this user's own mutation; any new write path that forgets `updateTag` leaves stale UI; per-user tags multiply cache entries and invalidation fan-out. Redaction was deliberately kept *inside* the cached workflow-list function so a cache hit cannot leak a raw graph — a subtle but important correctness detail.
 
 **Architectural reading — what kind of system this is:** CoralFrame is an *interpreter*, not a compiler. Its correctness invariants live in three places: the parse layer (drops garbage), the executor contracts (`ExecutorResult`), and the DB constraint set (FKs + enums). Everything else is convention. That's an appropriate architecture for a product whose graph language is growing a node type at a time.
 
@@ -1545,7 +1735,7 @@ flowchart TD
 
 `NODE_ENV` — gates the prisma singleton caching (dev only). `NEXT_PUBLIC_APP_URL` — auth-client baseURL fallback.
 
-**Hard-coded constants worth knowing:** webhook body cap 256 KB (`webhook.ts:17`), rate limit 120/min (`webhook.ts:43`), snapshot poll 1.2 s/2.5 s backoff (`use-execution-poll.ts`), autosave 1.5 s (`use-autosave.ts`), save indicator, `maxDuration = 300` (inngest route), OpenRouter catalogue TTL 5 min (`catalogue.ts:33`), cookie cache 300 s (`lib/auth.ts:12`), credit `execution-snapshot` `limit=30` executions (`getExecutions`).
+**Config constants (not env vars) worth knowing:** `cacheLife.dashboard = { stale: 30, revalidate: 30, expire: 300 }` and `experimental.staleTimes.dynamic = 30` ([next.config.ts:5-17](next.config.ts#L5)) — 30 s client router-cache reuse plus a 30 s stale / 300 s hard-expire server cache for tagged dashboard reads. Webhook body cap 256 KB (`webhook.ts:17`), rate limit 120/min (`webhook.ts:43`), snapshot poll 1.2 s / 2.5 s backoff (`use-execution-poll.ts`), autosave 1.5 s (`use-autosave.ts`), terminal chip 5 s (`workflow-builder.tsx:70-74`), `maxDuration = 300` (Inngest route), OpenRouter catalogue TTL 5 min (`catalogue.ts:33`), cookie cache 300 s (`lib/auth.ts:12`), `getExecutions` default `limit = 25`.
 
 **Missing from `.env.example` (gaps):** `GOOGLE_REFRESH_TOKEN`, `INNGEST_*`, `NEXT_PUBLIC_APP_URL`. Present but unused by code: **none observed** (all example vars are consumed).
 
@@ -1553,7 +1743,7 @@ flowchart TD
 
 ### 20.1 Layout and tooling
 
-[vitest.config.ts](vitest.config.ts) — `environment: "node"`, includes `**/*.test.ts(x)`, aliases `@` → repo root and `@modules` → `app/modules`; `generated/` excluded. **57 tests across 6 files — all passing** (`pnpm test`, verified during this analysis; duration ≈ 6.4 s).
+[vitest.config.ts](vitest.config.ts) — `environment: "node"`, includes `**/*.test.ts(x)`, aliases `@` → repo root and `@modules` → `app/modules`; `generated/` excluded. **61 tests across 7 files — all passing.** Verified during this analysis: a plain `pnpm test` run hit a 5 s default timeout on `lib/credentials.test.ts > round-trips a payload` under machine load (7.5 s wall time); re-running with `vitest run --testTimeout=20000` passed 61/61 in ≈ 5.8 s. The suite is functionally green but the one slow crypto test is timing-fragile on loaded machines (§22).
 
 | Test file | Subject | Notable assertions |
 |---|---|---|
@@ -1563,6 +1753,7 @@ flowchart TD
 | [app/modules/workflows/lib/webhook.test.ts](app/modules/workflows/lib/webhook.test.ts) | Ingress helpers | Header secret stripping; query last-wins; HMAC shape; **120-allowed-then-denied**; per-key buckets |
 | [app/modules/engine/lib/template.test.ts](app/modules/engine/lib/template.test.ts) | `interpolate` | Nested paths, array indices, missing → "", whitespace |
 | [app/modules/nodes/executors/executors.test.ts](app/modules/nodes/executors/executors.test.ts) | if/switch/set-field/trigger/manual | Branch routing, `!contains`, empty-config throws, nested path creation, trigger passthrough, manual-trigger JSON rules |
+| [app/modules/openrouter/lib/catalogue.test.ts](app/modules/openrouter/lib/catalogue.test.ts) | Catalogue + template helpers (missed by the earlier 6-file inventory) | `:free`/zero-price classification, free-first sort, typed error on HTTP 503 with no cache; `requiredProviders` derives providers from node types + AI config, `providerLabel` maps ids to display names |
 
 ### 20.2 What is *not* tested
 
@@ -1599,6 +1790,8 @@ In parallel (same terminal or second): the Inngest dev server, typically `pnpm d
 pnpm build   # next build: Cache Components validation; /sign-in prerenders; dynamic pages stream
 pnpm start   # next start — Node server, proxy enabled, /api/inngest capped at 300 s
 ```
+
+The working tree's [next.config.ts](next.config.ts) adds two build/runtime-relevant options: `experimental.staleTimes.dynamic = 30` (client router cache reuse for dynamic segments; revisits within 30 s can skip the server round-trip) and `cacheLife.dashboard` (stale/revalidate 30 s, expire 300 s) for the `"use cache"` reads described in §5.5. Both are safe with Cache Components, but they mean a freshly deployed build can serve up-to-30-second-old dashboard data to a user who did not trigger the change themselves. Build-time validation (`instant`, `use cache` boundaries) is the main gate; no E2E smoke test exists (§20).
 
 Deployment targets per Next 16 docs: Node server, Docker, or platform adapters — **not static export** (proxy + route handlers + server actions make this a server app). Vercel works but `maxDuration=300` for the Inngest function implies fluid/long-function support; Railway/Render/Fly work the same. Multi-instance caveats from §14 (rate limiter) and §22 (autosave conflicts) apply.
 
@@ -1667,7 +1860,14 @@ Ordered by severity (highest first). "Confirmed" = verified in this analysis; "I
 
 **22.9 Documentation debt:** pre-existing README is decent for ops but lacks architecture; this file fixes that. Some comments reference removed flows (e.g. "Executors UI" in README for credential migration — there *is* a credentials UI, consistent).
 
-**22.10 What I would do next (in order):** fix the proxy regex (or delete), add step idempotency keys, delete dead code (UI kit + highlighter + stub), unify `sanitizeForJson`, add Playwright critical-path smoke, add `INNGEST_*` to `.env.example`, restore/repair the renamed migration, pin `instant=false` parity across dynamic pages, add step.run boundaries in the Inngest function.
+**22.11 Working-tree changes with their own trade-offs (confirmed).**
+- **Cache staleness is now a product behavior.** `cacheLife("dashboard")` allows 30 s stale data and `staleTimes.dynamic = 30` reuses the client router cache. `updateTag` coverage was added to every mutation found (create/rename/delete/toggle/save/trigger/retry workflow, create/update/delete credential, template instantiation), but any *future* write path that skips it will show stale data for up to 30 s. The `credentials-cache` wrapper deliberately sits outside `lib/credentials.ts` so unit tests import the cache-free module — a good separation, but it means callers must remember to use the cached wrapper. The redaction-inside-the-cache detail (§5.5) must survive future refactors or a cache hit could serialize a raw graph.
+- **Edges no longer visualize run state (behavior regression, confirmed).** The custom status-colored `WorkflowEdgeComponent` was replaced with a stock `BezierEdge` + dashed stroke. Node glyphs still show running/success/error; edges are uniform. Diagrams and UI copy in this document were updated accordingly. If live path tracing matters, this is the piece to restore (ideally driven by `overlay[source]` as before).
+- **Chrome consolidation is a deliberate UX improvement**, not a defect: `TopNav`/`DashboardRail` now live in `(root)/layout.tsx` so they stay mounted across navigations, and the editor gets its own chrome-free `(editor)` layout. The `not-found.tsx` under `(editor)/workflows/[id]` renders its own `TopNav` with explicit breadcrumbs because it is outside the `(root)` group.
+- **Credential validation is no longer dead code** — `testWorkspaceCredential` wires `testCredential` to a per-row Test button. It still performs live network calls on demand and has no timeout wrapper beyond each provider's own fetch behavior; a hung provider can hold the server action open.
+- **One flaky test under load:** `lib/credentials.test.ts > round-trips a payload` exceeded Vitest's default 5 s timeout once during verification (7.5 s wall time) but passed 61/61 with `--testTimeout=20000`. Treat it as a slow-machine flake, not a logic failure; raise the test timeout rather than ignoring the suite.
+
+**22.10 What I would do next (in order):** fix the proxy regex (or delete), add step idempotency keys, delete dead code (UI kit + highlighter + stub), unify `sanitizeForJson`, add Playwright critical-path smoke, add `INNGEST_*` to `.env.example`, restore/repair the renamed migration, pin `instant=false` parity across dynamic pages, add step.run boundaries in the Inngest function, add a cache-invalidation regression test (assert each mutation calls `updateTag` for every tag its read depends on), decide whether to restore status-colored edges, and raise Vitest's default timeout for the slow crypto test.
 
 ## 23. Glossary of Important Concepts
 
@@ -1696,8 +1896,124 @@ Ordered by severity (highest first). "Confirmed" = verified in this analysis; "I
 | **`useOptimistic`** | React 19 hook used for activation toggle & rename — UI updates before server ack, reverts on error |
 | **`updateMany` scoping** | The ownership pattern: `where: { id, userId }` — foreign ids are silent no-ops or nulls, never errors |
 | **LangGraph StateGraph** | The engine's compiled form of the workflow; `Annotation.Root` channels carry `item`, `branch`, `nodeResults` |
+| **`(editor)` route group** | Chrome-free route group (`app/(editor)`) holding `/workflows/[id]`; renders its own `TopNav` instead of inheriting the `(root)` shell |
+| **`"use cache"` / `cacheTag` / `cacheLife` / `updateTag`** | Next.js Cache Components APIs used for dashboard reads: cache a function keyed by `userId`, tag it per tenant, assign the `dashboard` freshness profile, and invalidate the tag on writes |
+| **`dashboard` cacheLife profile** | Stale 30 s / revalidate 30 s / expire 300 s, defined in `next.config.ts` and used by all tagged cached queries |
+| **`overlaysEqual`** | Structural comparator for run overlays; returns the previous object when nothing changed so React skips no-op re-renders during live runs |
+| **`BezierEdge` / `--xy-edge-stroke`** | XYFlow's stock edge renderer and CSS variables; the working tree uses these instead of a custom status-colored edge component |
 | **Inspector / palette / rail / builder** | Canvas UI regions: right panel, left step library, icon nav, orchestrating component |
 | **Template** | Static starter graph in `app/modules/templates/lib/templates.ts` (10 of them) |
+
+
+## 24. Problems Encountered, Fixes, and the Reasoning
+
+This is the "war stories" ledger: each entry is a problem that the **code itself** records — in a comment, a defensive branch, or a shape that only makes sense as a fix. The format is deliberately uniform: **symptom → root cause (evidence) → fix (file) → what remains**. Entries tagged *[Doc]* quote a source comment; *[Impl]* is inferred from defensive code; *[Debt]* is a problem the code acknowledges but does **not** fix. Nothing here claims an undocumented developer intention.
+
+```mermaid
+flowchart LR
+  subgraph AUTH["Identity problems"]
+    A1["sign-out bounce loop"] --> A2["delete 6 cookies<br/>auth/actions:48-61"]
+    A3["open redirect via callbackURL"] --> A4["same-origin path only<br/>sign-in/page:18-24"]
+  end
+  subgraph CANVAS["Canvas / realtime problems"]
+    C1["XYFlow interaction fields"] --> C2["canonical serialize + parse<br/>parse-graph / use-autosave"]
+    C3["AbortError in dev overlay"] --> C4["cancelled flag<br/>execution-context:70"]
+    C5["duplicate live events re-render"] --> C6["overlaysEqual bail-out<br/>use-execution:36"]
+  end
+  subgraph ENGINE["Engine / infra problems"]
+    E1["NUL / lone surrogates in JSONB"] --> E2["sanitizeForJson<br/>execute-node:11"]
+    E2 --> E3["debt: duplicated in run-workflow"]
+    E4["inngest.send down leaves RUNNING row"] --> E5["close row ERROR + return error<br/>dispatch-execution:39"]
+    E6["realtime outage"] --> E7["swallow publish + DB poll<br/>publish-node-status / use-execution-poll"]
+  end
+  subgraph INGRESS["Ingress problems"]
+    I1["timing attack / oversized body / secret headers"] --> I2["timingSafeEqual + 256KB + strip<br/>webhook.ts:4-70"]
+    I3["GitHub retries non-2xx"] --> I4["204 for filtered events<br/>github route:52"]
+  end
+```
+
+**W1 — Sign-out bounced between `/sign-in` and `/`** *[Doc]*. Symptom: after sign-out the user could not reach the sign-in page. Cause: `auth.api.signOut` deleted the DB session but left the browser cookie, and the proxy's cookie-presence check kept treating the user as authenticated → `/sign-in` redirected to `/`, which redirected back. Fix: `signOut` explicitly deletes all six auth cookie names ([auth/actions:48-61](app/modules/auth/actions/index.ts#L48)). Residue: none observed, but the proxy still relies on cookie *presence*, not validity (§14.2).
+
+**W2 — Request data outside Suspense broke prerendering** *[Doc]*. Cause: `headers()` via the auth gate and `searchParams` are request-dependent; Cache Components require them under a boundary. Fix: `SigninPage` is synchronous, wraps `SigninGate` in `<Suspense fallback={<SignInSkeleton/>}>` ([sign-in/page:54-59](app/(auth)/sign-in/page.tsx#L54)). Residue: every dynamic page must opt out with `instant = false`; the home page does not (§22.8).
+
+**W3 — Open redirect through `callbackURL`** *[Impl]*. A query value like `//evil.example` would send a freshly signed-in user off-origin. Fix: `safeCallbackURL` accepts only a single leading `/`, never `//` ([sign-in/page:18](app/(auth)/sign-in/page.tsx#L18)). Residue: `router.push(callbackURL)` trusts the sanitized value; any future caller bypassing this helper would reopen the hole.
+
+**W4 — TypeScript inferred `never` for LangGraph node names** *[Doc]*. Chaining `.addNode(nameA).addNode(nameB)` left the node-name union as `never`, so `addEdge(START, trigger.id)` failed to type-check. Fix: register every node in one `addNode(actions)` call ([compile-workflow.ts:36](app/modules/engine/lib/compile-workflow.ts#L36); source comment at [:29-30](app/modules/engine/lib/compile-workflow.ts#L29)). Residue: the map is `Record<string, ...>` — static type safety on node names is intentionally traded away.
+
+**W5 — Clicking a node autosaved the graph** *[Impl]*. XYFlow constantly toggles `selected`, `dragging`, `measured`, `zIndex`; persisting live objects would write on every interaction. Fix: two halves — `parseNodes` rebuilds canonical objects from stored JSON ([parse-graph:32-49](app/modules/canvas/lib/parse-graph.ts#L32)), and `useAutosave` compares canonical serialization strings ([use-autosave:38-49](app/modules/canvas/hooks/use-autosave.ts#L38)). Residue *[Debt]*: 1.5 s debounce loses the last edit if the tab dies; no `beforeunload` flush; last writer wins across tabs.
+
+**W6 — `AbortController` produced unhandled rejections in the dev overlay** *[Doc]*. Cancelling the mount snapshot fetch rejected the promise with `AbortError`, which React/dev tooling reported as unhandled. Fix: replace the controller with a `cancelled` boolean plus a belt-and-braces `.catch()` ([execution-context.tsx:70-103](app/modules/canvas/components/execution-context.tsx#L70)). Residue: the in-flight fetch is not actually cancelled — harmless for a small JSON read.
+
+**W7 — `setState` inside effects caused extra render passes** *[Impl]*. Selection changes, node deletion, and terminal-chip dismissal needed reconciliation; doing it in effects produced a visible extra frame and React warnings. Fix: render-time `prev*` comparisons in `WorkflowBuilderInner` and `RenameWorkflow` ([workflow-builder.tsx:62-69](app/modules/canvas/components/workflow-builder.tsx#L62), [rename-workflow.tsx:34-40](app/modules/workflows/components/rename-workflow.tsx#L34)). Residue: the pattern is unusual and needs a comment for future readers; it is correct because React re-renders immediately on the setState call.
+
+**W8 — Every duplicate realtime event re-rendered the whole editor** *[Impl]*. Both WSS events and poll ticks called `setOverlay` with a fresh object even when statuses were unchanged. Fix: `overlaysEqual` returns the previous object when nothing changed ([use-execution.ts:36](app/modules/canvas/hooks/use-execution.ts#L36)), used by both handlers. Residue: shallow comparison only compares `status`/`errorMessage`, which is exactly the overlay shape.
+
+**W9 — Realtime publish outage could fail a run** *[Impl]*. Progress events are enhancement, not correctness. Fix: `publishNodeStatus` wraps the publish in try/catch and logs `console.warn`; poll + DB remain authoritative ([publish-node-status.ts:16](app/modules/inngest/realtime/publish-node-status.ts#L16)). Residue: an editor with both WSS and snapshot route down shows no live status at all.
+
+**W10 — Webhook secret comparison leaked timing information** *[Impl]*. Plain `===` on secrets short-circuits on the first differing byte. Fix: length check then `crypto.timingSafeEqual` ([webhook.ts:4](app/modules/workflows/lib/webhook.ts#L4)); GitHub signatures use the same helper on a raw-body HMAC. Residue: the length check itself is public — acceptable, it does not reveal secret bytes.
+
+**W11 — Oversized or lying webhook bodies** *[Impl]*. `content-length` is attacker-controlled, and buffering an unbounded body invites memory exhaustion. Fix: reject the declared size early *and* re-check actual UTF-8 bytes after reading ([webhook.ts:23-31](app/modules/workflows/lib/webhook.ts#L23)). Residue: 256 KB is a product limit, not a per-node setting.
+
+**W12 — GitHub retried unsubscribed events** *[Impl]*. Returning an error status for "event not in config" makes GitHub redeliver it. Fix: return **204** before reading/verifying the body ([github route:47-54](app/api/webhooks/[workflowId]/github/route.ts#L47)). Residue *[Debt]*: the inverse case (inactive workflow → 403) *does* cause retries from GitHub — documented in §10.7.
+
+**W13 — Secret headers would be stored in execution payloads** *[Impl]*. Webhook headers are persisted as JSON for downstream `{{headers}}` access; copying them verbatim would write `x-webhook-secret`, `authorization`, etc. into Postgres. Fix: `SENSITIVE_HEADERS` allowlist exclusion in `headerMap` ([webhook.ts:59-70](app/modules/workflows/lib/webhook.ts#L59)). Residue: a new secret-shaped header added by a provider must be added to the regex.
+
+**W14 — Raw secrets in stored node configs leaked to the browser** *[Doc]*. README and code comments establish the vault design. Fix: three layers — AES-256-GCM `credential` table with `credentialId` references ([lib/credentials.ts](lib/credentials.ts)), recursive `redactValue` on every egress path ([lib/redact.ts:20](lib/redact.ts#L20)), and redaction *inside* the cached workflow read ([cached-queries.ts:31](app/modules/workflows/lib/cached-queries.ts#L31)). Residue *[Debt]*: inline legacy secrets remain executable and are only hidden, not purged; rotation is manual.
+
+**W15 — Postgres `json` rejects NUL bytes and lone surrogates** *[Impl]*. Arbitrary webhook/LLM payloads can contain them, which would blow up an `ExecutionStep` write. Fix: `sanitizeForJson` strips them before every JSONB write ([execute-node.ts:11](app/modules/engine/lib/execute-node.ts#L11), [run-workflow.ts:8](app/modules/engine/lib/run-workflow.ts#L8)). Residue *[Debt]*: the helper is duplicated in two files — drift risk (§22.8).
+
+**W16 — `ExecutionStep.error` is non-nullable** *[Impl]*. Creating a RUNNING step with no error text would violate the schema. Fix: `error: ""` on create, real message on failure ([execute-node.ts:41](app/modules/engine/lib/execute-node.ts#L41)). Residue: the UI must treat empty string as "no error".
+
+**W17 — A node failure had to stop the run** *[Impl, deliberate]*. There is no `continueOnFail` setting; a throwing executor marks the step `ERROR`, rethrows, and `runWorkflow` closes the execution `ERROR`. Fix is the design itself: per-step rows preserve partial progress for post-mortems. Residue: one bad node aborts everything downstream — a product limitation (§18.3).
+
+**W18 — Inngest transport failure left zombie RUNNING rows** *[Impl]*. `inngest.send` rejects when the dev server is absent or keys are wrong. Fix: `dispatchExecution` catches, closes the row `ERROR` with a human hint, and returns `{error}` so webhooks answer 502 and the UI shows a banner ([dispatch-execution.ts:39-49](app/modules/workflows/lib/dispatch-execution.ts#L39)). Residue: two UX paths for one failure (throw vs `{error}`) — §22.8.
+
+**W19 — Unstable `fitView` identity re-triggered zoom effects** *[Doc]*. XYFlow does not guarantee a stable `fitView` function identity. Fix: hold it in a ref written from an effect, and make the re-fit effect depend only on `nodes.length` ([workflow-builder.tsx:76-82](app/modules/canvas/components/workflow-builder.tsx#L76)). Residue: a `fitView` implementation change during a session would not be picked up.
+
+**W20 — Credential Test button could hang on a dead provider** *[Impl]*. Fix: a shared 10 s `AbortSignal.timeout` for every validation fetch ([credential-validation.ts:36](lib/credential-validation.ts#L36)); malformed provider error bodies are tolerated. Residue: 10 s is still a long server action; no retry/backoff.
+
+**W21 — Tiny OpenRouter prices rendered as `1.5e-7`** *[Impl]*. Fix: `parsePrice` uses `toFixed(12)` and trims trailing zeros ([catalogue.ts:35-41](app/modules/openrouter/lib/catalogue.ts#L35)); free models are detected by `:free` suffix **or** zero prices and sorted first. Residue: the module-level cache is per process with no invalidation API beyond the 5-minute TTL.
+
+**W22 — Dashboard reads got slower with every navigation** *[Impl]*. Fix: tagged `"use cache"` helpers keyed by `userId`, `cacheLife("dashboard")`, and `updateTag` on every mutation (§5.5). *Critical detail:* redaction runs inside the cached function, so a cache hit cannot serialize a raw graph. Residue *[Debt]*: any future write path that forgets its `updateTag` shows stale data for up to 30 s.
+
+**W23 — Proxy protection is weaker than it looks** *[Debt, confirmed]*. The regex matches `/` and non-existent `/dashboard|settings|profile|admin` paths; the `api/(?!auth)` branch can never match a real API path. Fix applied by the *architecture*, not the proxy: every page/action does its own auth and owner scoping (§14.2, §22.1). Residue: a reader auditing `proxy.ts` alone would wrongly conclude the app is unprotected.
+
+**W24 — Inngest retries duplicate step rows** *[Debt, high confidence]*. The whole engine sits in one `step.run`; an Inngest retry re-executes every node and writes a second set of `ExecutionStep`s. Fix: not implemented. Recommended: per-node `step.run` boundaries or an idempotency key on `(executionId, nodeId, attempt)` (§22.2).
+
+**W25 — Renamed migration history** *[Debt]*. A `20261113231927_add_workflow_indexes` migration was deleted and replaced with `20261114000002_add_workflow_indexes`. A production DB that already applied the old name may hit duplicate-index errors. Fix: not implemented — restore the original name or `prisma migrate resolve` before deploying (§21.2).
+
+**W26 — Retrying a succeeded run re-feeds its final output** *[Debt]*. `Execution.data` is overwritten with the final payload at success, so `retryExecution` seeds that value as input. After a failure, `data` still holds the trigger input. Fix: not implemented — a dedicated `input` column on `Execution` would remove the asymmetry (§10.8, §22.8).
+
+---
+
+## 25. Library Map — Where Each Library Actually Runs and Why
+
+Section 3 explains *which* technologies are installed. This table explains **where the code actually calls them** and what would be missing without them. "Unused" means the import chain exists but no application code reaches it.
+
+| Library | Real call sites (current tree) | What it does there | Why this one / what the alternative would be |
+|---|---|---|---|
+| `next` | `app/layout.tsx`, all pages, `"use server"` actions, `proxy.ts`, `next/cache` in cached-queries/actions | RSC rendering, server actions, route handlers, Proxy, `"use cache"`/`cacheTag`/`updateTag`, cookies/headers, redirects | One framework for UI + backend keeps the graph JSON and its mutations in one type system; a separate REST backend would need a serialization layer |
+| `react` | every component; `cache()` in auth actions; `useOptimistic` in rename/activation; `useSyncExternalStore` in canvas/palette/theme | Deduped per-request session reads, instant toggles, hydration-safe external state | `cache()` avoids ~20 session reads per render; `useOptimistic` avoids waiting for the server on a switch |
+| `@xyflow/react` | `canvas.tsx`, `base-node.tsx`, `workflow-edge.tsx`, `workflow-builder.tsx` | Node/edge rendering, handles, connection/drag events, viewport | The whole canvas is a graph editor; a hand-rolled SVG editor would reimplement handles, zoom, minimap and hit-testing |
+| `@langchain/langgraph` | `engine/lib/state.ts`, `compile-workflow.ts`, `run-workflow.ts` | `Annotation.Root` reducers + `StateGraph` conditional edges | IF/Switch routing and last-writer-wins state channels come free; a hand-written walker would need to reproduce super-step semantics |
+| `@langchain/core` + provider packages | `nodes/executors/ai.ts` | One `BaseChatModel` interface for OpenAI/Anthropic/Google/OpenRouter | Swapping providers is a `buildModel` switch, not four different SDK integrations |
+| `inngest` / `inngest/react` | `modules/inngest/*`, `api/inngest`, `use-execution.ts`, `api/realtime-token` | Durable `step.run`, signed serve endpoint, event queue, realtime pub/sub | Managed queue + pub/sub without running our own worker/socket server; alternative: polling-only and a bespoke task runner |
+| `better-auth` + adapter | `lib/auth.ts`, `lib/auth-client.ts`, `auth/actions`, `api/auth/[...all]` | Email/password + OAuth, DB sessions, signed cookie cache | Revocable DB sessions and a ready-made Next handler; rolling our own auth would mean hashing, cookies, OAuth callbacks and CSRF by hand |
+| `prisma` 7 + `@prisma/adapter-pg` + `pg` | `lib/prisma.ts`, `prisma.config.ts`, every action/route | Schema-as-code, typed queries over a pooled Neon connection | Generated client from `prisma/schema.prisma`; raw SQL would lose the owner-scoping type safety that `where: {id, userId}` gives |
+| `tailwindcss` 4 + turbopack plugin | `app/globals.css`, every `className` | OKLCH design tokens, `bg-canvas`, `--xy-edge-stroke`, utility styles | One token set drives light/dark; CSS variables let XYFlow be themed without forking its renderer |
+| `components/ui/*` (shadcn/base-ui, vendored) | 18 of 64 primitives imported by app code | Dialogs, switches, tables, dropdowns, buttons, etc. | Copied source, not a package — applications can edit the primitive; 46 unused files are debt (§22.4) |
+| `gsap` + `@gsap/react` | `stat-value.tsx`, `sign-in-form.tsx`, `rail-entrance.tsx`, `workflow-row.tsx` | Counter tweens, pill slide, entrance choreography; all check `prefers-reduced-motion` | `useGSAP` scopes animations to component lifecycles; CSS transitions could not animate a numeric counter cleanly |
+| `lucide-react` | node status glyphs, nav icons, buttons everywhere | Consistent icon set with `aria-label`s | One stroke weight and sizing convention across the app |
+| `react-icons/si` | `nodes/components/node-tile.tsx`, `template-gallery.tsx` | Official brand glyphs (Telegram/GitHub/Notion/Google Calendar) with brand colors | Recognizable integration tiles without shipping logo images |
+| `date-fns` | executions list/detail, `workflow-row.tsx` | `format`, `formatDistanceToNow` for human timestamps | Small, tree-shakeable date helpers; no locale/moment weight |
+| `next-themes` | `components/theme-provider.tsx`, `components/ui/mode-toggle.tsx` | System/light/dark with class strategy + hydration-safe toggle | Themes survive reloads without custom localStorage plumbing |
+| `class-variance-authority` + `cn` | vendored `components/ui/*`, `lib/utils.ts` | Variant props and class merging | Standard shadcn composition; keeps 64 primitives consistent |
+| `crypto` (Node built-in) | `webhook.ts`, `lib/credentials.ts` | HMAC-SHA256, timing-safe compare, AES-256-GCM, random UUIDs/IVs | No third-party crypto needed; WebCrypto/Node crypto covers all secret operations |
+| `vitest` | 7 `*.test.ts` files | Unit tests for pure logic (crypto, redaction, SSRF, template, executors, webhook helpers, catalogue) | Fast node-env runner with `@`/`@modules` aliases matching the app |
+| `dotenv` | `lib/prisma.ts`, `prisma.config.ts`, `prisma7.config.ts` (`import "dotenv/config"`) | Loads `.env` before Prisma connects | No app code imports it — Next loads `.env` itself; it exists for CLI/Prisma paths |
+| `cmdk`, `@base-ui/react`, `embla-carousel-react`, `recharts`, `shiki` | only through vendored `components/ui/command`, `combobox`, `carousel`, `chart`, and `lib/highlighter.tsx` | Power those primitives / the highlighter | **Unreachable from app code today** — either the primitive is unused or the highlighter chain has no caller (§22.4); removing them would shrink the dependency surface |
+
+---
 
 ## Appendix A — File Inventory and Analysis Status
 
@@ -1708,7 +2024,7 @@ Scope conventions: `node_modules/`, `.next/`, `generated/prisma/`, `*.tsbuildinf
 | Root configs (next.config.ts, tsconfig.json, prisma*.config.ts, vitest.config.ts, package.json, pnpm-workspace.yaml, components.json, eslint.config.mjs, .gitignore, .env.example) | 11 | fully analyzed |
 | `proxy.ts` | 1 | fully analyzed + regex behavior verified by execution |
 | `app/layout.tsx`, `app/globals.css`, `app/error.tsx`, `app/not-found.tsx`, `app/favicon.ico` | 5 | fully analyzed (globals.css skimmed: design tokens) |
-| Route groups `(auth)` (3 files) + `(root)` (11 files) | 14 | fully analyzed |
+| Route groups `(auth)` (3) + `(root)` (9) + `(editor)` (3) | 15 | fully analyzed (editor layout + not-found are new in the working tree) |
 | API routes (`auth/[...all]`, `inngest`, `realtime-token`, `webhooks/×3`, `workflow/execution-snapshot`) | 7 | fully analyzed |
 | `modules/auth` (3) | 3 | fully analyzed |
 | `modules/canvas` (17 files: components 11, hooks 3, lib 4, dead stub 1) | 19 | fully analyzed |
@@ -1718,48 +2034,50 @@ Scope conventions: `node_modules/`, `.next/`, `generated/prisma/`, `*.tsbuildinf
 | `modules/nodes` (executors 12 + test, lib 1, components 2) | 15 | fully analyzed |
 | `modules/openrouter` | 3 | fully analyzed |
 | `modules/templates` | 5 | fully analyzed |
-| `modules/workflows` (actions, webhook lib+test, dispatch, 8 components) | 11 | fully analyzed |
-| `lib/` (prisma, auth, auth-client, credentials, credential-validation, redact, ssrf, google-oauth, highlighter, utils + 3 tests) | 13 | fully analyzed |
+| `modules/workflows` (actions, webhook lib+test, dispatch, cached-queries, 8 components) | 12 | fully analyzed |
+| `lib/` (prisma, auth, auth-client, credentials, credentials-cache, credential-validation, redact, ssrf, google-oauth, highlighter, utils + 3 tests) | 14 | fully analyzed |
 | `hooks/` (use-mobile, use-highlighted-code) | 2 | analyzed (both effectively unused) |
 | `components/` (brand-mark, copy-button, mode-toggle, theme-provider + 64 ui) | 68 | analyzed via usage scan |
 | `prisma/` (schema + 4 migrations + lock) | 6 | fully analyzed |
 | README.md, AGENTS.md, skills-lock.json | 3 | read (README preserved in §21; AGENTS.md per repo instructions) |
-| **Total deep-analyzed** | **≈ 150 source files** | plus 64-file UI kit scan |
+| **Total deep-analyzed** | **≈ 154 source files** | plus 64-file UI kit scan; includes the 3 new untracked files |
+
+**Working-tree delta re-analyzed in this pass:** `app/(editor)/layout.tsx`, `app/(editor)/workflows/[id]/{page,not-found}.tsx`, `app/modules/workflows/lib/cached-queries.ts`, `lib/credentials-cache.ts`, plus 19 modified files (layouts, pages, canvas/edge/hooks, workflow/credential/template actions, `next.config.ts`, `globals.css`) and the previously missed `app/modules/openrouter/lib/catalogue.test.ts`. All line references in this document were re-derived from the current working tree, not from `HEAD`.
 
 **Uninspected / not applicable:** none excluded silently. `.env`/`.env.bak` — never read (only key names observed and reported). `skills-lock.json` — read as JSON (agent tooling manifest), not treated as product. `public/` — intentionally empty (favicon lives at `app/favicon.ico`).
 
 ## Appendix B — Verification Report
 
 ### B.1 Documented paths exist
-All file paths cited in this document were checked with the working filesystem; 100% resolve (script: `Test-Path` sweep during authoring). Every `file.ts#Lnn` reference was taken from actual `Select-String`/`Get-Content` line scans executed during this analysis — not from memory.
+All file paths cited in this document were checked with the working filesystem; 100% resolve. Line references for files changed after the first analysis pass (`workflows/actions`, canvas hooks/context/components, pages/layouts, config) were re-derived from the current working tree via exact line scans; references to unchanged files retain their original verification. `app/(root)/workflows/[id]/*` no longer exists — the editor is at `app/(editor)/workflows/[id]/*`.
 
 ### B.2 Functions documented — existence confirmed
-`dispatchExecution`, `runWorkflow`, `compileWorkflow`, `executeCanvasNode`, `runNode`, `interpolate`, `createWorkflowNode`, `createWorkflowEdge`, `parseNodes/parseEdges/parseWorkflowGraph/serializeNodes/serializeEdges`, `useAutosave`, `useExecutionRealtime`/`applyNodeStatus`, `useExecutionPoll`, `ExecutionOverlayProvider`, `getCurrentUser`/`requireAuth`/`requireUnAuth`/`signOut`, all 13 executors, `getOpenRouterCatalogue`/`fetchOpenRouterModels`, `getTemplate`, `checkUrlSafety`/`safeFetch`/`isPrivateIPv4|6`, `redactValue`/`redactGraph`/`redactJson`, `getEncryptionKey`/`encryptCredential`/`decryptCredential`/`resolveConfigSecret`, `readJsonBody`/`checkRateLimit`/`safeEqual`/`sign256`/`headerMap`/`queryMap`/`webhookItem`/`findTriggerNode`, `refreshGoogleAccessToken`, `PublishNodeStatus`. Verified present at the cited lines.
+`dispatchExecution`, `runWorkflow`, `compileWorkflow`, `executeCanvasNode`, `runNode`, `interpolate`, `createWorkflowNode`, `createWorkflowEdge`, `parseNodes/parseEdges/parseWorkflowGraph/serializeNodes/serializeEdges`, `useAutosave`, `useExecutionRealtime`/`applyNodeStatus`, `useExecutionPoll`, `ExecutionOverlayProvider`, `getCurrentUser`/`requireAuth`/`requireUnAuth`/`signOut`, all 13 executors, `getOpenRouterCatalogue`/`fetchOpenRouterModels`, `getTemplate`, `checkUrlSafety`/`safeFetch`/`isPrivateIPv4|6`, `redactValue`/`redactGraph`/`redactJson`, `getEncryptionKey`/`encryptCredential`/`decryptCredential`/`resolveConfigSecret`, `readJsonBody`/`checkRateLimit`/`safeEqual`/`sign256`/`headerMap`/`queryMap`/`webhookItem`/`findTriggerNode`, `refreshGoogleAccessToken`, `PublishNodeStatus`. From the working-tree delta: `getWorkflowsByUserId`, `getWorkflowStatsByUserId`, `getExecutionsByUserId`, `listCredentialsCached`, `overlaysEqual`, `testWorkspaceCredential`, `deriveCrumbs`, `testCredential`, `createWorkflowEdge`. Verified present at the cited lines.
 
 ### B.3 Mermaid diagrams
-23 fenced `mermaid` blocks. All use stable diagram types (flowchart, sequenceDiagram, stateDiagram-v2, erDiagram, classDiagram) with GitHub-safe syntax: no unclosed brackets, no `{}` in node ids, edge labels quoted where they contain punctuation, `<br/>` for multi-line labels. Spot-checked rendering rules for the trickiest blocks (state/er/class) against GitHub's parser expectations.
+25 fenced `mermaid` blocks (§5.5 cache/invalidation + §24 problem/fix topology were added across the passes). All use stable diagram types (flowchart, sequenceDiagram, stateDiagram-v2, erDiagram, classDiagram) with GitHub-safe syntax: quoted labels where punctuation could break parsing, `<br/>` for multi-line labels, no `{}` in node ids. The cache diagram uses a colon inside a `cacheTag(...)` label; it is inside a quoted node label, which is valid Mermaid. Spot-checked the state/er/class blocks against GitHub's parser expectations.
 
 ### B.4 Behavior verified by execution
 - Proxy regexes run through Node — confirmed only `/`, `/dashboard*`, `/settings*`, `/profile*`, `/admin*` and the (unmatchable) `api/(?!auth)` branch are gated; `/credentials`, `/executions`, `/templates`, `/workflows/x`, `/api/*` are **not**.
-- `pnpm test` — 6 files, 57 tests pass.
-- No source file was modified by this work. Only `DOCUMENTATION.md` was created.
+- `pnpm test` — 7 files, 61 tests exist. One default-timeout flake observed under load; `vitest run --testTimeout=20000` → 61/61 pass.
+- No application source file was modified by this work. Only `DOCUMENTATION.md` was updated.
 
 ### B.5 Diagram ↔ implementation fidelity
-Each diagram was derived from imports/calls traced above, not from filenames. Known approximations: (1) LangGraph internal scheduling is abstracted (`app.invoke`), (2) edge colors in the canvas diagram summarize `useFlowState`'s four cases, (3) the ER diagram omits better-auth's internal indexes, (4) §15.4 retry behavior describes Inngest defaults, not measured retries.
+Each diagram was derived from imports/calls traced above, not from filenames. Known approximations: (1) LangGraph internal scheduling is abstracted (`app.invoke`), (2) the ER diagram omits better-auth's internal indexes, (3) §15.4 retry behavior describes Inngest defaults, not measured retries, (4) the §5.5 cache diagram groups several `updateTag` calls into one node — the exact per-mutation tag list is in the source, (5) edge colors were removed from the implementation, so no diagram should depict status-colored edges any more (the older canvas diagram was corrected in this pass).
 
 ### B.6 Coverage statement
-Fully documented: routes, actions, engine, executors, canvas core, credentials, auth, webhooks, realtime, migrations, tests, configs. Partially: `components/ui/*` (usage-scanned, not read), `globals.css` (tokens skimmed), agent/skill files (excluded by design), `generated/prisma` internals (out of scope), mobile-specific behavior of `use-mobile` (sidebar unused). No silent omissions.
+Fully documented: routes (including the new `(editor)` group), actions, cached read layer, engine, executors, canvas core, credentials + validation, auth, webhooks, realtime, migrations, tests, configs. Partially: `components/ui/*` (usage-scanned, not read), `globals.css` (token changes reviewed via diff, full file not re-read line-by-line), agent/skill files (excluded by design), `generated/prisma` internals (out of scope), mobile-specific behavior of `use-mobile` (sidebar unused). No silent omissions. Runtime execution of the Next.js app, Inngest function, and deployment was not performed; conclusions are static-analysis- and test-suite-verified.
 
-**Mid-analysis repository drift (disclosed):** the working tree changed *while* this document was being written. A retry-linkage feature landed across `prisma/schema.prisma` (`Execution.retryOfId` self-relation, migration `20261115210441`), `dispatchExecution` (4th parameter), `getExecutions`/`getExecution` (select `retryOfId`/`retries`), `retryExecution` (passes `execution.id`), plus a new unwired server action `lib/credential-validation.ts` (`testCredential`) and its provider endpoints. These were re-read and incorporated. Everything else (line numbers, flows, diagram contents) was verified against the tree as it existed at time of writing; if the tree keeps moving, prefer re-deriving line references over trusting them. No source files were modified by this work; the only changes are the creation of `DOCUMENTATION.md` and its own edits.
+**Repository drift (disclosed):** the document's first pass matched `HEAD` (`7f12303`) exactly. A second, larger drift was detected and fully incorporated in this pass: commit `7f12303` itself landed the retry-linkage feature (`Execution.retryOfId`, migration `20261115210441`, `dispatchExecution`'s 4th parameter, `retryExecution`), and the current uncommitted working tree adds the `(editor)` route split, the `"use cache"` dashboard layer (`cached-queries.ts`, `credentials-cache.ts`, `updateTag` in actions), `staleTimes`/`cacheLife` config, chrome consolidation into `(root)/layout.tsx`, simplified XYFlow edges, `overlaysEqual`, and the wired credential Test button. All affected sections, line references and diagrams were re-verified. If the tree keeps moving, prefer re-deriving line references over trusting them. No application source file was modified by this work; only `DOCUMENTATION.md` was edited. The final pass added §8.12, §10.10, §24 and §25 from direct reads of the source listed in those sections.
 
 ### B.7 Counts for the report
-- Source files discovered (excl. deps/generated/agent tooling): **~190**; deep-analyzed: **~150**; usage-scanned: **64** + hooks 2.
+- Source files discovered (excl. deps/generated/agent tooling): **~193**; deep-analyzed: **~154**; usage-scanned: **64** + hooks 2; **7** test files / **61** tests (was 6 / 57 in the first pass).
 - Modules documented: **11 application modules + `lib/*` + `proxy.ts`**; the app ships **49 application `.tsx` files** (pages, components, client modules) plus 4 root-level shared components, all cataloged by responsibility in §6–§7.
-- Functions/hooks documented in detail: **~95** with signatures, callers and side effects (13 executors, 12 workflow actions, 6 auth actions, 8 canvas hooks/contexts, registry + lib crypto/redact/ssrf). 
-- Diagrams: **23** (8 flowcharts, 8 sequence diagrams, 1 state diagram, 1 ER, 1 class, 4 numbered decision/data-flow charts within §8–§17).
-- Execution flows documented end-to-end: startup, email auth, OAuth dance, workflow create, autosave, manual run, webhook run (GitHub), execution snapshot adoption, retry, template instantiation, credential resolution — **10 flows**.
+- Functions/hooks documented in detail: **~170** — §8.1–8.9 walk the core line-by-line and the §8.12 ledger covers ~70 more with where/why/what logic (13 executors + their helpers, 12 workflow actions, cached reads, 6 auth + 6 credential actions, route handlers, canvas callbacks, dashboard components, catalogue/validation/template helpers).
+- Diagrams: **25** (10 flowcharts — including §5.5 cache invalidation and §24 problem/fix topology — 8 sequence diagrams, 1 state diagram, 1 ER, 1 class, 4 numbered decision/data-flow charts within §8–§17).
+- Execution flows documented end-to-end: startup, email auth, OAuth dance, workflow create, autosave, manual run (with the §10.10 minute-by-minute timeline), webhook run (GitHub), execution snapshot adoption, retry, template instantiation, credential resolution, cached dashboard read/invalidation — **11 flows**.
 - Uninspected/unverifiable: none withheld; limitations listed in B.6. Runtime behavior (build, dev server, actual Inngest invocation) was not executed — documentation is static-analysis-verified plus test-suite-verified.
 
 ---
 
-*Generated by deep codebase analysis — CoralFrame at the working tree of `main` (commits `cb2be0e` → `acb2589`, plus uncommitted work-in-progress). Keep this document updated when modules change: most invariants here are enforced by convention, not by the type system, so drift is silent.*
+*Generated by deep codebase analysis — CoralFrame at the current working tree of `main` (commits `cb2be0e` → `acb2589` → `7f12303`, plus uncommitted work-in-progress). Keep this document updated when modules change: most invariants here are enforced by convention, not by the type system, so drift is silent.*

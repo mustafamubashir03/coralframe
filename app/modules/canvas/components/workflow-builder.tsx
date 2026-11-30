@@ -74,6 +74,12 @@ function WorkflowBuilderInner({
     }, [runState]);
 
     const { fitView, screenToFlowPosition } = useReactFlow<WorkflowNode>();
+    // fitView's identity isn't guaranteed stable — hold it in a ref (written in
+    // an effect, not during render) so the re-fit effect depends ONLY on node count.
+    const fitViewRef = useRef(fitView);
+    useEffect(() => {
+        fitViewRef.current = fitView;
+    }, [fitView]);
 
     useAutosave({
         nodes,
@@ -166,10 +172,10 @@ function WorkflowBuilderInner({
 
     useEffect(() => {
         if (nodes.length > 0) {
-            const timeout = window.setTimeout(() => fitView({ padding: 0.4, maxZoom: 1, duration: 200 }), 50);
+            const timeout = window.setTimeout(() => fitViewRef.current({ padding: 0.4, maxZoom: 1, duration: 200 }), 50);
             return () => window.clearTimeout(timeout);
         }
-    }, [nodes.length, fitView]);
+    }, [nodes.length]);
 
     return (
         <div className="flex h-full w-full overflow-hidden">

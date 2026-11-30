@@ -5,8 +5,6 @@ import type { ReactNode } from "react";
 import { ArrowLeft } from "lucide-react";
 import { getCurrentUser } from "@/app/modules/auth/actions";
 import { getExecution } from "@/app/modules/workflows/actions";
-import { TopNav } from "@/app/modules/workflows/components/top-nav";
-import { DashboardRail } from "@/app/modules/workflows/components/dashboard-rail";
 import { RetryExecutionButton } from "./retry-button";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
@@ -70,12 +68,7 @@ export default async function ExecutionDetailPage({
     : "in flight";
 
   return (
-    <>
-      <TopNav breadcrumbs={[{ label: "Workflows", href: "/" }, { label: execution.workflow.name, href: `/workflows/${execution.workflow.id}` }, { label: "Execution" }]} />
-      <div className="flex min-h-0 flex-1">
-        <DashboardRail />
-        <main id="main-content" className="min-h-0 min-w-0 flex-1 overflow-y-auto">
-          <div className="mx-auto w-full max-w-5xl px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
+    <div className="mx-auto w-full max-w-5xl px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
           <Link href="/executions" className="inline-flex items-center gap-1.5 text-[12px] font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
             <ArrowLeft className="size-3.5" aria-hidden="true" />
             All executions
@@ -166,9 +159,6 @@ export default async function ExecutionDetailPage({
               );
             })}
           </ol>
-          </div>
-        </main>
-      </div>
-    </>
+    </div>
   );
 }

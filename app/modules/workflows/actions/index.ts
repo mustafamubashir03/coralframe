@@ -1,31 +1,21 @@
 "use server"
 
-import { revalidatePath } from "next/cache"
+import { revalidatePath, updateTag } from "next/cache"
 import { redirect } from "next/navigation"
 import { prisma } from "@/lib/prisma"
 import { requireAuth } from "../../auth/actions"
 import { dispatchExecution } from "../lib/dispatch-execution"
+import {
+    getExecutionsByUserId,
+    getWorkflowStatsByUserId,
+    getWorkflowsByUserId,
+} from "../lib/cached-queries"
 
 import { redactValue } from "@/lib/redact";
 
 export async function getWorkflows() {
     const user = await requireAuth()
-    const workflows = await prisma.workflow.findMany({
-        where: { userId: user.id },
-        orderBy: { updatedAt: 'desc' },
-        include: {
-            executions: {
-                orderBy: { startedAt: 'desc' },
-                take: 1,
-                select: { status: true, startedAt: true }
-            }
-        }
-    })
-    return workflows.map((workflow) => ({
-        ...workflow,
-        nodes: redactValue(workflow.nodes),
-        edges: redactValue(workflow.edges),
-    }))
+    return getWorkflowsByUserId(user.id)
 }
 
 
@@ -55,6 +45,8 @@ export async function createWorkflow(name = "Untitled workflow") {
         data: { name, userId: user.id }
     });
     revalidatePath("/")
+    updateTag(`workflows:${user.id}`)
+    updateTag(`stats:${user.id}`)
     redirect(`/workflows/${workflow.id}`)
 }
 
@@ -67,6 +59,7 @@ export async function renameWorkflow(id: string, name: string) {
         })
         revalidatePath('/')
         revalidatePath(`/workflows/${id}`)
+        updateTag(`workflows:${user.id}`)
         return { ok: true } as const
     } catch {
         return { ok: false, error: "Couldn't rename workflow. Please try again." } as const
@@ -79,31 +72,15 @@ export async function deleteWorkflow(id: string) {
         where: { id, userId: user.id }
     })
     // No revalidatePath needed: redirect('/') renders the list fresh.
+    updateTag(`workflows:${user.id}`)
+    updateTag(`stats:${user.id}`)
     redirect('/')
 }
 
 
 export async function getWorkflowStats() {
     const user = await requireAuth()
-    const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000)
-    const scope = { workflow: { userId: user.id } } as const
-    const [workflowGroups, runGroups] = await Promise.all([
-        prisma.workflow.groupBy({
-            by: ['active'],
-            where: { userId: user.id },
-            _count: { _all: true },
-        }),
-        prisma.execution.groupBy({
-            by: ['status'],
-            where: { ...scope, startedAt: { gte: sevenDaysAgo } },
-            _count: { _all: true },
-        }),
-    ])
-    const total = workflowGroups.reduce((sum, row) => sum + row._count._all, 0)
-    const active = workflowGroups.find((row) => row.active)?._count._all ?? 0
-    const runs7d = runGroups.reduce((sum, row) => sum + row._count._all, 0)
-    const failed7d = runGroups.find((row) => row.status === 'ERROR')?._count._all ?? 0
-    return { total, active, runs7d, failed7d }
+    return getWorkflowStatsByUserId(user.id)
 }
 
 export async function saveWorkflowGraph(
@@ -119,6 +96,7 @@ export async function saveWorkflowGraph(
                 edges: graph.edges as never,
             },
         })
+        updateTag(`workflows:${user.id}`)
         return { ok: true } as const
     } catch (error) {
         console.error("Failed to save workflow graph", error)
@@ -135,6 +113,8 @@ export async function toggleActive(id: string, active: boolean) {
         })
         revalidatePath('/')
         revalidatePath(`/workflows/${id}`)
+        updateTag(`workflows:${user.id}`)
+        updateTag(`stats:${user.id}`)
         return { ok: true } as const
     } catch {
         return { ok: false, error: "Couldn't update workflow. Please try again." } as const
@@ -151,6 +131,8 @@ export async function triggerWorkflow(workflowId: string) {
 
     const result = await dispatchExecution(workflowId, "MANUAL")
     revalidatePath('/')
+    updateTag(`executions:${user.id}`)
+    updateTag(`stats:${user.id}`)
     if ("error" in result) {
         throw new Error(result.error);
     }
@@ -160,21 +142,7 @@ export async function triggerWorkflow(workflowId: string) {
 /** List the most recent executions, with workflow names, redacted. */
 export async function getExecutions(limit = 25) {
     const user = await requireAuth()
-    const executions = await prisma.execution.findMany({
-        where: { workflow: { userId: user.id } },
-        orderBy: { startedAt: 'desc' },
-        take: limit,
-        select: {
-            id: true,
-            status: true,
-            trigger: true,
-            startedAt: true,
-            finishedAt: true,
-            retryOfId: true,
-            workflow: { select: { id: true, name: true } },
-        },
-    })
-    return executions
+    return getExecutionsByUserId(user.id, limit)
 }
 
 /** Load a single execution with per-step IO — redacted for display. */
@@ -220,6 +188,8 @@ export async function retryExecution(id: string) {
         execution.id,
     )
     revalidatePath('/')
+    updateTag(`executions:${user.id}`)
+    updateTag(`stats:${user.id}`)
     if ("error" in result) throw new Error(result.error);
     redirect(`/executions/${result.executionId}`)
 }

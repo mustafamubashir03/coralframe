@@ -6,6 +6,7 @@
 
 @theme inline {
   --color-background: var(--background);
+  --color-canvas: var(--canvas);
   --color-foreground: var(--foreground);
   --font-sans: var(--font-sans);
   --font-mono: var(--font-geist-mono);
@@ -106,6 +107,11 @@
   --sidebar-accent-foreground: oklch(0.50 0.22 18.2);
   --sidebar-border: oklch(0.91 0.006 260);
   --sidebar-ring: oklch(0.556 0.228 18.2);
+
+  /* Canvas surface — slightly deeper than app background, with stronger dots */
+  --canvas: oklch(0.985 0.002 260);
+  --canvas-dot: rgba(51, 65, 85, 0.40);
+  --cf-edge-idle: rgba(71, 85, 105, 0.62);
 }
 
 .dark {
@@ -159,6 +165,11 @@
   --sidebar-accent-foreground: oklch(0.985 0.002 260);
   --sidebar-border: oklch(0.22 0.012 260);
   --sidebar-ring: oklch(0.60 0.24 20.5);
+
+  /* Canvas surface — much deeper than app background in dark mode, with prominent dots */
+  --canvas: oklch(0.095 0.008 260);
+  --canvas-dot: rgba(203, 213, 225, 0.40);
+  --cf-edge-idle: rgba(148, 163, 184, 0.46);
 }
 
 @layer base {
@@ -421,15 +432,14 @@ button:disabled,
   }
 }
 
-/* Edge dot flow — linear motion for a constant stream, only while a step is live */
-@keyframes cf-edge-flow {
-  to {
-    stroke-dashoffset: -12;
-  }
-}
-
-.cf-edge-flow {
-  animation: cf-edge-flow 0.9s linear infinite;
+/* /* Built-in xyflow edges, themed with CoralFrame tokens. Selection, dragging
+   and stroke styling all flow through xyflow's own CSS variables — no custom
+   edge logic. Dotted dashes and the marching animation come from the edge's
+   `animated` + `strokeDasharray` props. */
+.react-flow {
+  --xy-edge-stroke: var(--cf-edge-idle);
+  --xy-edge-stroke-width: 2;
+  --xy-edge-stroke-selected: var(--primary);
 }
 
 /* Live node breathing ring — slow, quiet, state indication only */
@@ -448,7 +458,6 @@ button:disabled,
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .cf-edge-flow,
   .cf-node-live {
     animation: none;
   }

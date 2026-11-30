@@ -1,7 +1,7 @@
 "use server";
 
 import { redirect } from "next/navigation";
-import { revalidatePath } from "next/cache";
+import { revalidatePath, updateTag } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { requireAuth } from "@/app/modules/auth/actions";
 import { getTemplate } from "../lib/templates";
@@ -28,5 +28,7 @@ export async function createWorkflowFromTemplate(templateId: string) {
     });
 
     revalidatePath("/");
+    updateTag(`workflows:${user.id}`);
+    updateTag(`stats:${user.id}`);
     redirect(`/workflows/${workflow.id}`);
 }

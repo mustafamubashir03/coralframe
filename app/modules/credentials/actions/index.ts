@@ -1,14 +1,16 @@
 "use server";
 
+import { updateTag } from "next/cache";
 import { requireAuth } from "@/app/modules/auth/actions";
-import { listCredentials, createCredential, updateCredential, deleteCredential } from "@/lib/credentials";
+import { createCredential, updateCredential, deleteCredential } from "@/lib/credentials";
+import { listCredentialsCached } from "@/lib/credentials-cache";
 import { testCredential as validateCredential } from "@/lib/credential-validation";
 import { redactValue } from "@/lib/redact";
 
 /** List the workspace's credentials — metadata only, never secret material. */
 export async function listWorkspaceCredentials() {
     const user = await requireAuth();
-    return listCredentials(user.id);
+    return listCredentialsCached(user.id);
 }
 
 export async function createWorkspaceCredential(
@@ -34,6 +36,7 @@ export async function createWorkspaceCredential(
     }
 
     const credential = await createCredential(user.id, trimmedName, trimmedProvider, clean);
+    updateTag(`credentials:${user.id}`);
     return { ok: true as const, credential };
 }
 
@@ -48,12 +51,14 @@ export async function updateWorkspaceCredential(
         payload: patch.payload,
     });
     if (!credential) return { ok: false as const, error: "Credential not found." };
+    updateTag(`credentials:${user.id}`);
     return { ok: true as const, credential };
 }
 
 export async function deleteWorkspaceCredential(id: string) {
     const user = await requireAuth();
     const deleted = await deleteCredential(user.id, id);
+    if (deleted) updateTag(`credentials:${user.id}`);
     return { ok: deleted as boolean, ...(deleted ? {} : { error: "Credential not found." }) };
 }
 

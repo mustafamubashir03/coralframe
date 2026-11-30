@@ -28,6 +28,23 @@ export function applyNodeStatus(
     };
 }
 
+/**
+ * Structural equality for overlays — poll/realtime handlers use this to
+ * return the *same* object when nothing changed, so React can bail out of
+ * re-rendering every overlay consumer (canvas, inspector, palette).
+ */
+export function overlaysEqual(a: NodeExecutionOverlay, b: NodeExecutionOverlay): boolean {
+    const ka = Object.keys(a);
+    if (ka.length !== Object.keys(b).length) return false;
+    for (const key of ka) {
+        const x = a[key];
+        const y = b[key];
+        if (x === y) continue;
+        if (x?.status !== y?.status || x?.errorMessage !== y?.errorMessage) return false;
+    }
+    return true;
+}
+
 export type ExecutionConnection = {
     connectionStatus: UseRealtimeConnectionStatus;
     runStatus: RealtimeRunStatus;
@@ -65,7 +82,10 @@ export function useExecutionRealtime(
         for (const message of realtime.messages.delta) {
             if (message.topic !== "node-status") continue;
             const payload = message.data as NodeStatusPayload;
-            setOverlay((current) => applyNodeStatus(current, payload));
+            setOverlay((current) => {
+                const updated = applyNodeStatus(current, payload);
+                return overlaysEqual(current, updated) ? current : updated;
+            });
         }
     }, [executionId, realtime.messages.delta, setOverlay]);
 

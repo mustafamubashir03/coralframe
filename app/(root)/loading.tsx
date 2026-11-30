@@ -1,24 +1,8 @@
 export default function Loading() {
   return (
     <div className="flex h-full min-h-0 flex-col" aria-busy="true" aria-label="Loading workflows">
-      {/* Top navigation skeleton */}
-      <div
-        aria-hidden="true"
-        className="flex h-14 shrink-0 items-center justify-between border-b border-border/60 bg-background px-3 sm:px-4"
-      >
-        <div className="flex items-center gap-2.5">
-          <div className="size-6 rounded-[7px] bg-muted" />
-          <div className="h-3.5 w-24 rounded-md bg-muted" />
-        </div>
-        <div className="flex items-center gap-2">
-          <div className="h-7 w-36 rounded-full bg-muted" />
-          <div className="size-8 rounded-md bg-muted" />
-          <div className="size-8 rounded-full bg-muted" />
-        </div>
-      </div>
-
-      {/* Page skeleton */}
-      <main className="min-h-0 flex-1 overflow-y-auto">
+      {/* Page skeleton — the shared chrome (TopNav, rail) is mounted by the layout above this boundary */}
+      <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto w-full max-w-7xl animate-pulse px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
           {/* Title row */}
           <div className="flex flex-wrap items-end justify-between gap-4">
@@ -56,7 +40,7 @@ export default function Loading() {
             ))}
           </div>
         </div>
-      </main>
+      </div>
     </div>
   );
 }

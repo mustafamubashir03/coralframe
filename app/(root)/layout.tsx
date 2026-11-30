@@ -1,9 +1,12 @@
 import React from 'react'
+import { TopNav } from "@/app/modules/workflows/components/top-nav"
+import { DashboardRail } from "@/app/modules/workflows/components/dashboard-rail"
 
-// Synchronous shell so Cache Components can prerender it; the auth gate and
-// per-request data fetching live in the pages (wrapped by loading.tsx's
-// Suspense boundary). Pages render their own TopNav; this frame only owns
-// the full-height canvas and the skip link.
+// Synchronous shell so Cache Components can prerender it. TopNav and
+// DashboardRail live here — not in the pages — so the shared chrome stays
+// mounted across client navigations instead of being remounted (and
+// re-rendered) on every tab switch. Only the active rail icon and the
+// breadcrumb trail re-render when the path changes.
 const AppLayout = ({ children }: {
     children: React.ReactNode
 }) => {
@@ -15,7 +18,13 @@ const AppLayout = ({ children }: {
             >
                 Skip to content
             </a>
-            {children}
+            <TopNav />
+            <div className="flex min-h-0 flex-1">
+                <DashboardRail />
+                <main id="main-content" className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+                    {children}
+                </main>
+            </div>
         </div>
     )
 }

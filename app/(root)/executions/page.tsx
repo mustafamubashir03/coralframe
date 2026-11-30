@@ -3,8 +3,6 @@ import { redirect } from "next/navigation";
 import Link from "next/link";
 import { getCurrentUser } from "@/app/modules/auth/actions";
 import { getExecutions } from "@/app/modules/workflows/actions";
-import { TopNav } from "@/app/modules/workflows/components/top-nav";
-import { DashboardRail } from "@/app/modules/workflows/components/dashboard-rail";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { formatDistanceToNow, format } from "date-fns";
@@ -30,12 +28,7 @@ export default async function ExecutionsPage() {
   const executions = await getExecutions(30);
 
   return (
-    <>
-      <TopNav breadcrumbs={[{ label: "Workflows", href: "/" }, { label: "Executions" }]} />
-      <div className="flex min-h-0 flex-1">
-        <DashboardRail />
-        <main id="main-content" className="min-h-0 min-w-0 flex-1 overflow-y-auto">
-          <div className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
+    <div className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
           <h1 className="font-heading text-2xl font-semibold tracking-tight text-foreground">Executions</h1>
           <p className="mt-1 text-[13px] text-muted-foreground">
             Recent runs across your workspace. Open a run to inspect each step.
@@ -98,9 +91,6 @@ export default async function ExecutionsPage() {
               </table>
             </div>
           )}
-          </div>
-        </main>
-      </div>
-    </>
+    </div>
   );
 }

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import type { NodeExecutionOverlay } from "./use-execution";
+import { overlaysEqual } from "./use-execution";
 
 export type PollStatus = "idle" | "running" | "success" | "error";
 
@@ -56,7 +57,11 @@ export function useExecutionPoll({
                         next[step.nodeId] = { status: normalized, errorMessage: step.error };
                     }
                 }
-                setOverlay((current) => ({ ...current, ...next }));
+                setOverlay((current) => {
+                    const merged = { ...current, ...next };
+                    // Same object when nothing changed — React skips re-rendering.
+                    return overlaysEqual(current, merged) ? current : merged;
+                });
                 if (snap.status && TERMINAL.has(snap.status)) {
                     setStatus(snap.status === "SUCCESS" ? "success" : "error");
                     return; // done — stop polling
