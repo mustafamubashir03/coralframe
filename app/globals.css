@@ -185,6 +185,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .btn-gloss::after { animation: none !important; }
   *,
   *::before,
   *::after {
@@ -368,12 +369,20 @@ button:disabled,
     rgb(255 255 255 / 0.25) 55%,
     transparent 72%
   );
+  /* One-way sweep: an animation restarts on hover but never reverses on
+     mouse-out. A transform transition snapped back and read as a flicker. */
+  opacity: 0;
   transform: translateX(-130%) skewX(-16deg);
-  transition: transform 600ms cubic-bezier(0.23, 1, 0.32, 1);
   pointer-events: none;
 }
-.btn-gloss:hover::after {
-  transform: translateX(130%) skewX(-16deg);
+.btn-gloss:hover::after,
+.btn-gloss:focus-visible::after {
+  animation: cf-gloss-sweep 650ms cubic-bezier(0.23, 1, 0.32, 1) 1 forwards;
+}
+@keyframes cf-gloss-sweep {
+  0% { opacity: 0; transform: translateX(-130%) skewX(-16deg); }
+  18% { opacity: 1; }
+  100% { opacity: 0; transform: translateX(130%) skewX(-16deg); }
 }
 
 /* --------------------------------------------------------------------------
