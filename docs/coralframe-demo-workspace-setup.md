@@ -56,7 +56,18 @@ https://accounts.google.com/o/oauth2/v2/auth
   &prompt=consent
 ```
 
-Exchange the returned code for tokens (OAuth Playground with "Use your own OAuth credentials" is the smallest flow), verify the new refresh token via the token endpoint and a `calendarList` read, and only then replace `GOOGLE_REFRESH_TOKEN` in the environment. Add both scopes to the consent screen and keep the account as a test user while the app is unpublished.
+Exchange the returned code for tokens (OAuth Playground with "Use your own OAuth credentials" is the smallest flow). Two helper commands make this safer:
+
+```bash
+# 1. Print the consent URL (set GOOGLE_OAUTH_REDIRECT_URI to a URI registered on the client)
+GOOGLE_OAUTH_REDIRECT_URI=https://developers.google.com/oauthplayground \
+  node scripts/verify-google-refresh-token.mjs --auth-url
+
+# 2. Put the NEW refresh token in .env (do not overwrite the old one yet) and verify it
+node scripts/verify-google-refresh-token.mjs
+```
+
+The verifier prints only `TOKEN_OK` plus calendar names/ids, or a provider error code (`invalid_grant`, `invalid_client`, calendar HTTP status). Replace `GOOGLE_REFRESH_TOKEN` in the environment only after `TOKEN_OK`, then redeploy. Add both scopes to the consent screen and keep the account as a test user while the app is unpublished.
 
 ### Notion database schema
 
