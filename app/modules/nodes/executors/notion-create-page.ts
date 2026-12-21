@@ -1,5 +1,6 @@
 import { interpolate } from "@/app/modules/engine/lib/template";
 import { resolveConnectionSecret } from "@/lib/resolve-connection-secret";
+import { placeholderError } from "@/lib/resource-placeholders";
 import type { ExecutorArgs, ExecutorResult } from "./index";
 
 const TIMEOUT_MS = 15_000;
@@ -130,6 +131,8 @@ export async function notionCreatePage({ node, item, userId, workflowId }: Execu
     if (!databaseId) {
         throw new Error("Notion Create Page: database ID is required — configure it on the node.");
     }
+    const placeholder = placeholderError(databaseId, "Notion Create Page", "database ID");
+    if (placeholder) throw new Error(placeholder);
 
     const notionHeaders = {
         authorization: `Bearer ${token}`,

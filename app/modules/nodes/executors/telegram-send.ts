@@ -1,5 +1,6 @@
 import { interpolate } from "@/app/modules/engine/lib/template";
 import { resolveConnectionSecret } from "@/lib/resolve-connection-secret";
+import { placeholderError } from "@/lib/resource-placeholders";
 import type { ExecutorArgs, ExecutorResult } from "./index";
 
 const TIMEOUT_MS = 15_000;
@@ -18,6 +19,8 @@ export async function telegramSend({ node, item, userId, workflowId }: ExecutorA
     if (!chatId) {
         throw new Error("Telegram Send: chat ID is required — set it on the node (e.g. {{chat_id}}).");
     }
+    const placeholder = placeholderError(chatId, "Telegram Send", "chat ID");
+    if (placeholder) throw new Error(placeholder);
     const text = interpolate(String(config.text ?? ""), item).trim();
     if (!text) {
         throw new Error("Telegram Send: message text is empty — set the message on the node (e.g. {{message}}).");

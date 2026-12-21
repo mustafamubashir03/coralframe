@@ -1,6 +1,7 @@
 import { interpolate } from "@/app/modules/engine/lib/template";
 import { resolveConnectionSecret } from "@/lib/resolve-connection-secret";
 import { platformSecret } from "@/lib/platform-connections";
+import { placeholderError } from "@/lib/resource-placeholders";
 import { refreshGoogleAccessToken } from "@/lib/google-oauth";
 import type { ExecutorArgs, ExecutorResult } from "./index";
 
@@ -55,6 +56,8 @@ export async function googleCalendarEvent({ node, item, userId, workflowId }: Ex
         );
     }
     const calendarId = interpolate(String(config.calendarId ?? ""), item).trim() || "primary";
+    const placeholder = placeholderError(calendarId, "Google Calendar Event", "calendar ID");
+    if (placeholder) throw new Error(placeholder);
     const summary = interpolate(String(config.summary ?? ""), item).trim();
     if (!summary) {
         throw new Error("Google Calendar Event: summary is empty — set it on the node (e.g. {{title}}).");

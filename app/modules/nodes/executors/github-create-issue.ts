@@ -1,5 +1,6 @@
 import { interpolate } from "@/app/modules/engine/lib/template";
 import { resolveConnectionSecret } from "@/lib/resolve-connection-secret";
+import { placeholderError } from "@/lib/resource-placeholders";
 import type { ExecutorArgs, ExecutorResult } from "./index";
 
 const TIMEOUT_MS = 15_000;
@@ -23,7 +24,10 @@ export async function githubCreateIssue({ node, item, userId, workflowId }: Exec
     if (!token) {
         throw new Error("GitHub Create Issue: access token is required — configure a credential or an inline token on the node.");
     }
-    const { owner, repo } = parseRepo(interpolate(String(config.repo ?? ""), item));
+    const repoValue = interpolate(String(config.repo ?? ""), item);
+    const placeholder = placeholderError(repoValue, "GitHub Create Issue", "repository");
+    if (placeholder) throw new Error(placeholder);
+    const { owner, repo } = parseRepo(repoValue);
     const title = interpolate(String(config.title ?? ""), item).trim();
     if (!title) {
         throw new Error("GitHub Create Issue: title is empty — set it on the node (e.g. {{title}}).");

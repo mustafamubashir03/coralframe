@@ -26,6 +26,13 @@ const STATE_LABEL: Record<string, string> = {
   provider_unreachable: "Provider unreachable",
 };
 
+const RESOURCE_HELP: Record<string, string> = {
+  githubRepo: "owner/name of a repository the token can open issues in.",
+  notionDatabaseId: "The database must be shared with the Notion integration.",
+  telegramChatId: "Add the bot to the chat, send it a message, then paste the chat id (e.g. from @userinfobot).",
+  googleCalendarId: "If this shows Authentication failed, the refresh token is expired or belongs to another OAuth client — mint a new offline token.",
+};
+
 function StateBadge({ state }: { state: string }) {
   const good = state === "verified";
   const bad = ["auth_failed", "permission_denied", "provider_unreachable"].includes(state);
@@ -198,6 +205,9 @@ export function DemoWorkspaceSettings() {
                   </div>
                 )}
                 {hints[resource.provider] && <p className="text-[11px] leading-4 text-muted-foreground">{hints[resource.provider]}</p>}
+                {RESOURCE_HELP[resource.key] && (
+                  <p className="text-[11px] leading-4 text-muted-foreground/80">{RESOURCE_HELP[resource.key]}</p>
+                )}
               </div>
             ))}
           </section>
