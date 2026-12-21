@@ -27,7 +27,13 @@ export function createAutosaveQueue(options: {
     maxRetries?: number;
     timers?: { setTimeout: typeof setTimeout; clearTimeout: typeof clearTimeout };
 }): AutosaveQueue {
-    const timers = options.timers ?? { setTimeout, clearTimeout };
+    // Never call the timer functions as methods of a plain object: browsers
+    // throw "TypeError: Illegal invocation" when window.setTimeout/clearTimeout
+    // receive the wrong `this`. The wrappers always bind them to globalThis.
+    const timers = options.timers ?? {
+        setTimeout: ((handler: () => void, ms: number) => globalThis.setTimeout(handler, ms)) as typeof setTimeout,
+        clearTimeout: ((id: ReturnType<typeof setTimeout>) => globalThis.clearTimeout(id)) as typeof clearTimeout,
+    };
     const maxRetries = options.maxRetries ?? 1;
 
     let scheduled: ReturnType<typeof setTimeout> | null = null;

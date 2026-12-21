@@ -104,3 +104,33 @@ describe("autosave queue", () => {
     expect(save).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("default timers (browser binding)", () => {
+  it("calls the global timer functions with globalThis as `this`", async () => {
+    // Browsers throw "Illegal invocation" when window.setTimeout is called as a
+    // method of another object. This stub fails the test in that case.
+    const g = globalThis as unknown as { setTimeout: typeof setTimeout; clearTimeout: typeof clearTimeout };
+    const originalSet = g.setTimeout;
+    const originalClear = g.clearTimeout;
+    let wrongThis = false;
+    g.setTimeout = function (this: unknown, handler: () => void, ms?: number) {
+      if (this !== globalThis) wrongThis = true;
+      return originalSet(handler, ms);
+    } as typeof setTimeout;
+    g.clearTimeout = function (this: unknown, id: ReturnType<typeof setTimeout>) {
+      if (this !== globalThis) wrongThis = true;
+      return originalClear(id);
+    } as typeof clearTimeout;
+
+    try {
+      const queue = createAutosaveQueue({ save: async () => true, onStatus: () => {}, delay: 5 });
+      queue.update({ nodes: [], edges: [] }, "a", "[]");
+      queue.update({ nodes: [{ id: 1 }], edges: [] }, "b", "[]");
+      await new Promise((resolve) => originalSet(resolve, 30));
+    } finally {
+      g.setTimeout = originalSet;
+      g.clearTimeout = originalClear;
+    }
+    expect(wrongThis).toBe(false);
+  });
+});
