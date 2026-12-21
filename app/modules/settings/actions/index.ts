@@ -5,7 +5,7 @@ import { requireAuth } from "@/app/modules/auth/actions";
 import { listCredentials } from "@/lib/credentials";
 import { platformConnectionStatus } from "@/lib/platform-connections";
 import { getWorkspaceSettings, saveWorkspaceSettings, RESOURCE_KEYS, RESOURCE_LABELS, type ResourceKey, type VerificationState } from "@/lib/workspace-settings";
-import { discoverResources, validateResource, providerForResource } from "@/lib/resource-validation";
+import { discoverResources, validateResource, validatePlatformConnection, providerForResource } from "@/lib/resource-validation";
 
 const DEMO_PROVIDERS = ["openrouter", "github", "notion", "telegram", "google-calendar"];
 const PROVIDER_LABELS: Record<string, string> = {
@@ -28,8 +28,8 @@ export async function getDemoWorkspaceSettings() {
     return {
       provider,
       label: PROVIDER_LABELS[provider],
-      source: owned.has(provider) ? "vault" : platform.available ? "platform" : "missing",
-      available: owned.has(provider) || platform.available,
+      source: owned.has(provider) ? "vault" : platform.configured ? "platform" : "missing",
+      configured: owned.has(provider) || platform.configured,
     };
   });
   const resources = RESOURCE_KEYS.map((key) => ({
@@ -40,6 +40,14 @@ export async function getDemoWorkspaceSettings() {
     state: (settings.verified[key] ?? (settings.resources[key] ? "configured_unverified" : "missing")) as VerificationState,
   }));
   return { connections, resources };
+}
+
+/** Live, read-only authentication probe for one connection (never returns a secret). */
+export async function testDemoConnection(provider: string) {
+  const user = await requireAuth();
+  assertDemo(user.id);
+  const result = await validatePlatformConnection(provider, user.id);
+  return { provider, ok: result.state === "verified", state: result.state, message: result.message };
 }
 
 export async function discoverDemoResources(provider: string) {

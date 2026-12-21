@@ -19,9 +19,9 @@ describe("platform connections", () => {
     process.env.CORALFRAME_DEMO_USER_ID = "demo-user";
     process.env.OPENROUTER_API_KEY = "unit-test-only";
     expect(platformSecret("openrouter", "other-user", "apiKey")).toBeUndefined();
-    expect(platformConnectionStatus("openrouter", "other-user").available).toBe(false);
+    expect(platformConnectionStatus("openrouter", "other-user").configured).toBe(false);
     expect(platformSecret("openrouter", "demo-user", "apiKey")).toBe("unit-test-only");
-    expect(platformConnectionStatus("openrouter", "demo-user").available).toBe(true);
+    expect(platformConnectionStatus("openrouter", "demo-user").configured).toBe(true);
   });
 
   it("disables platform connections entirely when no demo workspace is configured", () => {

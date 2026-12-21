@@ -77,7 +77,7 @@ export function UseTemplateButton({ templateId, label }: { templateId: string; l
                       <span className="text-foreground">{connection.label}</span>
                       <span className={connection.available ? "flex items-center gap-1 text-emerald-600 dark:text-emerald-400" : "flex items-center gap-1 text-amber-700 dark:text-amber-400"}>
                         {connection.available ? <CheckCircle2 className="size-3.5" aria-hidden="true" /> : <AlertCircle className="size-3.5" aria-hidden="true" />}
-                        {connection.available ? `Connected (${connection.source})` : "Needs setup"}
+                        {connection.available ? `Configured (${connection.source})` : "Needs setup"}
                       </span>
                     </div>
                   ))}

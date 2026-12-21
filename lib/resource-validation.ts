@@ -26,11 +26,135 @@ async function secretFor(provider: string, userId: string, field: string): Promi
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
 }
 
-function stateFromStatus(status: number): VerificationState {
+/** Pure HTTP → state mapping (exported for tests). */
+export function classifyHttpStatus(status: number): VerificationState {
   if (status === 0) return "provider_unreachable";
   if (status === 401) return "auth_failed";
   if (status === 403 || status === 404) return "permission_denied";
+  if (status >= 200 && status < 300) return "verified";
   return "configured_unverified";
+}
+
+/**
+ * Pure Telegram error mapping (exported for tests). Telegram uses HTTP 400 for
+ * "chat not found", 403 for a bot that was kicked/blocked, 401 for a bad token.
+ */
+export function classifyTelegramError(status: number, description: string): VerificationState {
+  if (status === 0) return "provider_unreachable";
+  if (status === 401) return "auth_failed";
+  if (status === 400 && /chat not found|chat_id is empty/i.test(description)) return "invalid_resource";
+  if (status === 403) return "permission_denied";
+  if (status >= 200 && status < 300) return "verified";
+  return "configured_unverified";
+}
+
+const CONNECTION_FIELD: Record<string, string> = {
+  openrouter: "apiKey",
+  openai: "apiKey",
+  anthropic: "apiKey",
+  google: "apiKey",
+  github: "token",
+  notion: "token",
+  telegram: "botToken",
+  "google-calendar": "token",
+};
+
+/**
+ * Live, read-only authentication probe for a platform connection. Returns an
+ * honest state plus an actionable message. Never returns or logs a secret.
+ */
+export async function validatePlatformConnection(
+  provider: string,
+  userId: string,
+): Promise<{ state: VerificationState; message: string }> {
+  const field = CONNECTION_FIELD[provider] ?? "token";
+  const secret = await secretFor(provider, userId, field);
+  if (!secret) {
+    return { state: "missing", message: `No ${provider} secret is configured for the demo workspace.` };
+  }
+
+  if (provider === "github") {
+    const r = await read("https://api.github.com/user", {
+      headers: { authorization: `Bearer ${secret}`, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28" },
+    });
+    return { state: classifyHttpStatus(r.status), message: `GitHub responded HTTP ${r.status}.` };
+  }
+  if (provider === "notion") {
+    const r = await read("https://api.notion.com/v1/users/me", {
+      headers: { authorization: `Bearer ${secret}`, "notion-version": "2022-06-28" },
+    });
+    return { state: classifyHttpStatus(r.status), message: `Notion responded HTTP ${r.status}.` };
+  }
+  if (provider === "telegram") {
+    const r = await read(`https://api.telegram.org/bot${secret}/getMe`);
+    if (r.status === 0) return { state: "provider_unreachable", message: "Telegram could not be reached." };
+    let ok = false;
+    let description = "";
+    try {
+      const j = JSON.parse(r.text) as { ok?: boolean; description?: string };
+      ok = j.ok === true;
+      description = j.description ?? "";
+    } catch { /* keep defaults */ }
+    return {
+      state: ok ? "verified" : classifyTelegramError(r.status, description),
+      message: ok ? "Telegram accepted the bot token." : `Telegram rejected the token (HTTP ${r.status}).`,
+    };
+  }
+  if (provider === "openrouter") {
+    const r = await read("https://openrouter.ai/api/v1/key", { headers: { authorization: `Bearer ${secret}` } });
+    if (r.status === 403) {
+      return {
+        state: "configured_unverified",
+        message: "OpenRouter key is present but the management endpoint is restricted (403) — this does not prove the key is invalid.",
+      };
+    }
+    return { state: classifyHttpStatus(r.status), message: `OpenRouter responded HTTP ${r.status}.` };
+  }
+  if (provider === "google") {
+    const r = await read("https://generativelanguage.googleapis.com/v1beta/models", {
+      headers: { "x-goog-api-key": secret },
+    });
+    return { state: classifyHttpStatus(r.status), message: `Google AI responded HTTP ${r.status}.` };
+  }
+  if (provider === "google-calendar") {
+    const clientId = process.env.GOOGLE_CLIENT_ID;
+    const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
+    if (!clientId || !clientSecret) {
+      return { state: "missing", message: "Google OAuth client id/secret are not configured." };
+    }
+    const exchange = await read("https://oauth2.googleapis.com/token", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        client_id: clientId,
+        client_secret: clientSecret,
+        refresh_token: secret,
+        grant_type: "refresh_token",
+      }).toString(),
+    });
+    let accessToken = "";
+    let errorCode = "";
+    try {
+      const j = JSON.parse(exchange.text) as { access_token?: string; error?: string };
+      accessToken = j.access_token ?? "";
+      errorCode = j.error ?? "";
+    } catch { /* keep defaults */ }
+    if (!accessToken) {
+      if (/invalid_grant/i.test(errorCode)) {
+        return { state: "auth_failed", message: "Google rejected the refresh token (invalid_grant) — it is expired, revoked, or belongs to another client." };
+      }
+      if (/invalid_client/i.test(errorCode)) {
+        return { state: "auth_failed", message: "Google rejected the OAuth client pair (invalid_client) — check GOOGLE_CLIENT_ID/SECRET." };
+      }
+      return { state: classifyHttpStatus(exchange.status), message: `Google token exchange failed (HTTP ${exchange.status}).` };
+    }
+    const calendar = await read("https://www.googleapis.com/calendar/v3/users/me/calendarList", {
+      headers: { authorization: `Bearer ${accessToken}` },
+    });
+    return { state: classifyHttpStatus(calendar.status), message: `Refresh token accepted; calendarList responded HTTP ${calendar.status}.` };
+  }
+
+  return { state: "configured_unverified", message: `No live probe is implemented for ${provider}.` };
 }
 
 async function read(url: string, init: RequestInit = {}): Promise<{ status: number; text: string }> {
@@ -74,7 +198,7 @@ export async function validateResource(
     const r = await read(`https://api.github.com/repos/${encodeURIComponent(match[1])}/${encodeURIComponent(match[2])}`, {
       headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28" },
     });
-    return r.status === 200 ? "verified" : stateFromStatus(r.status);
+    return r.status === 200 ? "verified" : classifyHttpStatus(r.status);
   }
 
   if (key === "notionDatabaseId") {
@@ -83,17 +207,21 @@ export async function validateResource(
     const r = await read(`https://api.notion.com/v1/databases/${encodeURIComponent(target)}`, {
       headers: { authorization: `Bearer ${token}`, "notion-version": "2022-06-28" },
     });
-    return r.status === 200 ? "verified" : stateFromStatus(r.status);
+    return r.status === 200 ? "verified" : classifyHttpStatus(r.status);
   }
 
   if (key === "telegramChatId") {
     const token = await secretFor(provider, userId, "botToken");
     if (!token) return "auth_failed";
     const r = await read(`https://api.telegram.org/bot${token}/getChat?chat_id=${encodeURIComponent(target)}`);
-    if (r.status === 0) return "provider_unreachable";
     let ok = false;
-    try { ok = (JSON.parse(r.text) as { ok?: boolean }).ok === true; } catch { /* ignore */ }
-    return ok ? "verified" : stateFromStatus(r.status);
+    let description = "";
+    try {
+      const body = JSON.parse(r.text) as { ok?: boolean; description?: string };
+      ok = body.ok === true;
+      description = body.description ?? "";
+    } catch { /* ignore */ }
+    return ok ? "verified" : classifyTelegramError(r.status, description);
   }
 
   if (key === "googleCalendarId") {
@@ -102,7 +230,7 @@ export async function validateResource(
     const r = await read(`https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(target)}`, {
       headers: { authorization: `Bearer ${accessToken}` },
     });
-    return r.status === 200 ? "verified" : stateFromStatus(r.status);
+    return r.status === 200 ? "verified" : classifyHttpStatus(r.status);
   }
 
   return "configured_unverified";

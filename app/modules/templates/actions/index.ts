@@ -67,8 +67,8 @@ export async function getTemplateSetup(templateId: string) {
     return {
       provider,
       label: providerLabel(provider),
-      source: fromVault ? "vault" : platform.available ? "platform" : "missing",
-      available: fromVault || platform.available,
+      source: fromVault ? "vault" : platform.configured ? "platform" : "missing",
+      available: fromVault || platform.configured,
     };
   });
 

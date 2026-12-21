@@ -51,6 +51,13 @@ describe("buildNotionProperties", () => {
         item,
       ),
     ).toThrow(/Missing: property does not exist in the database schema/);
+    expect(() =>
+      buildNotionProperties(
+        { Name: { type: "title", value: "{{ticketId}}" }, Missing: { type: "rich_text", value: "x" } },
+        schema,
+        item,
+      ),
+    ).toThrow(/Available properties: Name \(title\), Summary \(rich_text\)/);
   });
 
   it("skips missing optional properties explicitly", () => {

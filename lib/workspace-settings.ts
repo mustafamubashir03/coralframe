@@ -16,6 +16,7 @@ export type VerificationState =
   | "verified"
   | "auth_failed"
   | "permission_denied"
+  | "invalid_resource"
   | "provider_unreachable";
 
 export type WorkspaceSettingsView = {

@@ -10,6 +10,7 @@ import {
   discoverDemoResources,
   getDemoWorkspaceSettings,
   setDemoWorkspaceResource,
+  testDemoConnection,
 } from "@/app/modules/settings/actions";
 
 type View = Awaited<ReturnType<typeof getDemoWorkspaceSettings>>;
@@ -21,6 +22,7 @@ const STATE_LABEL: Record<string, string> = {
   verified: "Verified",
   auth_failed: "Authentication failed",
   permission_denied: "Permission denied",
+  invalid_resource: "Invalid resource",
   provider_unreachable: "Provider unreachable",
 };
 
@@ -45,12 +47,31 @@ export function DemoWorkspaceSettings() {
   const [inputs, setInputs] = useState<Record<string, string>>({});
   const [options, setOptions] = useState<Record<string, Array<{ id: string; label: string }>>>({});
   const [hints, setHints] = useState<Record<string, string>>({});
+  const [connectionState, setConnectionState] = useState<
+    Record<string, { status: "running" | "ok" | "error"; state?: string; message?: string }>
+  >({});
 
   const load = useCallback(async () => {
     try { setView(await getDemoWorkspaceSettings()); setError(null); }
     catch (err) { setError(err instanceof Error ? err.message : "Could not load demo workspace settings."); }
   }, []);
   useEffect(() => { void load(); }, [load]);
+
+  const testConnection = async (provider: string) => {
+    setConnectionState((current) => ({ ...current, [provider]: { status: "running" } }));
+    try {
+      const result = await testDemoConnection(provider);
+      setConnectionState((current) => ({
+        ...current,
+        [provider]: { status: result.ok ? "ok" : "error", state: result.state, message: result.message },
+      }));
+    } catch (err) {
+      setConnectionState((current) => ({
+        ...current,
+        [provider]: { status: "error", message: err instanceof Error ? err.message : "Test failed." },
+      }));
+    }
+  };
 
   const discover = async (provider: string) => {
     setBusy(`discover-${provider}`);
@@ -97,14 +118,35 @@ export function DemoWorkspaceSettings() {
           <section className="space-y-2">
             <h2 className="text-[13px] font-semibold text-foreground">Connections</h2>
             <div className="grid gap-2 sm:grid-cols-2">
-              {view.connections.map((connection) => (
-                <div key={connection.provider} className="flex items-center justify-between rounded-lg border border-border/70 bg-card px-3 py-2.5">
-                  <span className="text-[13px] font-medium text-foreground">{connection.label}</span>
-                  <span className="text-[11px] text-muted-foreground">
-                    {connection.available ? `Connected via ${connection.source}` : "Not connected"}
-                  </span>
-                </div>
-              ))}
+              {view.connections.map((connection) => {
+                const probe = connectionState[connection.provider];
+                const stateText = probe?.state ? STATE_LABEL[probe.state] ?? probe.state : connection.configured ? "Configured (unverified)" : "Not configured";
+                const good = probe?.state === "verified";
+                const bad = probe?.state ? ["auth_failed", "permission_denied", "invalid_resource", "provider_unreachable"].includes(probe.state) : false;
+                return (
+                  <div key={connection.provider} className="rounded-lg border border-border/70 bg-card px-3 py-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[13px] font-medium text-foreground">{connection.label}</span>
+                      <span className="flex items-center gap-2">
+                        <span className={cn("text-[11px]", good ? "text-emerald-600 dark:text-emerald-400" : bad ? "text-destructive" : "text-muted-foreground")}>
+                          {probe?.status === "running" ? "Testing…" : stateText}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => testConnection(connection.provider)}
+                          disabled={probe?.status === "running"}
+                          className="h-7 rounded-md border border-border/70 px-2 text-[11px] font-medium text-muted-foreground transition-colors hover:border-primary/30 hover:text-primary disabled:opacity-60"
+                        >
+                          Test
+                        </button>
+                      </span>
+                    </div>
+                    {probe?.message && probe.status !== "running" && (
+                      <p className={cn("mt-1 text-[11px] leading-4", bad ? "text-destructive" : "text-muted-foreground")}>{probe.message}</p>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </section>
 

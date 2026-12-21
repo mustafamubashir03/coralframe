@@ -20,23 +20,29 @@ export const PLATFORM_CONNECTIONS: Record<string, { env: Record<string, string>;
   },
 };
 
-function isDemoWorkspace(userId: string): boolean {
+/** True only for the single user designated as the demo workspace. */
+export function isDemoWorkspaceUser(userId: string): boolean {
   const demoId = process.env.CORALFRAME_DEMO_USER_ID?.trim();
   return Boolean(demoId && demoId === userId);
 }
 
-/** Non-secret availability metadata, safe to expose in an authenticated UI. */
-export function platformConnectionStatus(provider: string, userId: string): { provider: string; label: string; available: boolean; demoWorkspace: boolean } {
+/**
+ * Non-secret metadata for the UI. `configured` means every referenced
+ * environment variable is non-empty for the demo workspace — it does NOT mean
+ * the secret is valid. Authentication must be checked with a live probe
+ * (`validatePlatformConnection` in `lib/resource-validation.ts`).
+ */
+export function platformConnectionStatus(provider: string, userId: string): { provider: string; label: string; configured: boolean; demoWorkspace: boolean } {
   const spec = PLATFORM_CONNECTIONS[provider];
-  const demoWorkspace = isDemoWorkspace(userId);
-  const available = Boolean(spec && demoWorkspace && Object.values(spec.env).every((name) => process.env[name]?.trim()));
-  return { provider, label: spec?.label ?? provider, available, demoWorkspace };
+  const demoWorkspace = isDemoWorkspaceUser(userId);
+  const configured = Boolean(spec && demoWorkspace && Object.values(spec.env).every((name) => process.env[name]?.trim()));
+  return { provider, label: spec?.label ?? provider, configured, demoWorkspace };
 }
 
 /** Server-only. Returns undefined unless the node opted in and the workspace is the demo workspace. */
 export function platformSecret(provider: string, userId: string, field: string): string | undefined {
   const spec = PLATFORM_CONNECTIONS[provider];
-  if (!spec || !isDemoWorkspace(userId)) return undefined;
+  if (!spec || !isDemoWorkspaceUser(userId)) return undefined;
   const envName = spec.env[field];
   const value = envName ? process.env[envName]?.trim() : "";
   return value || undefined;

@@ -100,7 +100,12 @@ export function buildNotionProperties(
     }
 
     if (problems.length > 0) {
-        throw new Error(`Notion Create Page: invalid property mapping — ${problems.join("; ")}.`);
+        const available = Object.entries(schemaTypes)
+            .map(([name, type]) => `${name} (${type || "unknown"})`)
+            .join(", ") || "none";
+        throw new Error(
+            `Notion Create Page: invalid property mapping — ${problems.join("; ")}. Available properties: ${available}.`,
+        );
     }
     return { properties, skipped };
 }
