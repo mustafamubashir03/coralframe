@@ -228,6 +228,7 @@ function WorkflowBuilderInner({
 
             {selectedNode && panelOpen && (
                 <NodeConfigPanel
+                    workflowId={workflowId}
                     node={selectedNode}
                     nodes={nodes}
                     edges={edges}

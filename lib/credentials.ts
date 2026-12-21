@@ -73,15 +73,32 @@ export type CredentialSummary = {
     id: string;
     name: string;
     provider: string;
+    /** null = available to every workflow in the workspace. */
+    workflowId: string | null;
     createdAt: Date;
     updatedAt: Date;
 };
 
-/** List a user's credentials — metadata only, never the secret material. */
-export async function listCredentials(userId: string): Promise<CredentialSummary[]> {
+/** Metadata-only select shared by all credential reads — never includes ciphertext. */
+const credentialMeta = {
+    id: true,
+    name: true,
+    provider: true,
+    workflowId: true,
+    createdAt: true,
+    updatedAt: true,
+} as const;
+
+/**
+ * List a user's credentials. Passing a workflowId includes workspace-wide
+ * credentials plus that workflow's own credentials (never another workflow's).
+ */
+export async function listCredentials(userId: string, workflowId?: string): Promise<CredentialSummary[]> {
     return prisma.credential.findMany({
-        where: { userId },
-        select: { id: true, name: true, provider: true, createdAt: true, updatedAt: true },
+        where: workflowId
+            ? { userId, OR: [{ workflowId: null }, { workflowId }] }
+            : { userId },
+        select: credentialMeta,
         orderBy: { createdAt: "desc" },
     });
 }
@@ -91,10 +108,21 @@ export async function createCredential(
     name: string,
     provider: string,
     payload: CredentialPayload,
+    workflowId?: string,
 ): Promise<CredentialSummary> {
+    if (workflowId) {
+        const owned = await prisma.workflow.findFirst({ where: { id: workflowId, userId }, select: { id: true } });
+        if (!owned) throw new Error("Workflow not found for this workspace.");
+    }
     const credential = await prisma.credential.create({
-        data: { userId, name: name.trim(), provider, encryptedData: new Uint8Array(encryptCredential(payload)) },
-        select: { id: true, name: true, provider: true, createdAt: true, updatedAt: true },
+        data: {
+            userId,
+            name: name.trim(),
+            provider,
+            workflowId: workflowId ?? null,
+            encryptedData: new Uint8Array(encryptCredential(payload)),
+        },
+        select: credentialMeta,
     });
     return credential;
 }
@@ -113,7 +141,7 @@ export async function updateCredential(
             provider: input.provider ?? existing.provider,
             encryptedData: input.payload ? new Uint8Array(encryptCredential(input.payload)) : existing.encryptedData,
         },
-        select: { id: true, name: true, provider: true, createdAt: true, updatedAt: true },
+        select: credentialMeta,
     });
     return credential;
 }
@@ -131,10 +159,19 @@ export async function deleteCredential(userId: string, id: string): Promise<bool
 export async function resolveCredential(
     userId: string,
     credentialId: string,
+    workflowId?: string,
 ): Promise<CredentialPayload> {
-    const credential = await prisma.credential.findFirst({ where: { id: credentialId, userId } });
+    // A workflow-scoped credential can only be spent by its own workflow;
+    // workspace-wide credentials are always allowed.
+    const credential = await prisma.credential.findFirst({
+        where: {
+            id: credentialId,
+            userId,
+            ...(workflowId ? { OR: [{ workflowId: null }, { workflowId }] } : {}),
+        },
+    });
     if (!credential) {
-        throw new Error(`Credential not found for this workspace (${credentialId}).`);
+        throw new Error(`Credential not found for this workflow or workspace (${credentialId}).`);
     }
     return decryptCredential(Buffer.from(credential.encryptedData));
 }
@@ -148,10 +185,11 @@ export async function resolveConfigSecret(
     userId: string,
     config: Record<string, unknown>,
     field: string,
+    workflowId?: string,
 ): Promise<string> {
     const credentialId = typeof config.credentialId === "string" ? config.credentialId.trim() : "";
     if (credentialId) {
-        const payload = await resolveCredential(userId, credentialId);
+        const payload = await resolveCredential(userId, credentialId, workflowId);
         const value = payload[field] ?? payload.apiKey ?? payload.token ?? payload.secret ?? payload.password;
         if (typeof value === "string" && value.trim()) return value.trim();
         throw new Error(`Credential "${credentialId}" does not contain a "${field}" value.`);

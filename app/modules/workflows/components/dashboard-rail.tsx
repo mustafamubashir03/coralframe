@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Workflow, LayoutGrid, History, KeyRound } from "lucide-react";
+import { Workflow, LayoutGrid, History, KeyRound, Settings2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const NAV = [
@@ -10,6 +10,7 @@ const NAV = [
   { href: "/templates", label: "Templates", icon: LayoutGrid },
   { href: "/executions", label: "Executions", icon: History },
   { href: "/credentials", label: "Credentials", icon: KeyRound },
+  { href: "/settings", label: "Demo workspace", icon: Settings2 },
 ] as const;
 
 export function DashboardRail() {

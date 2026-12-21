@@ -1,5 +1,5 @@
 import { interpolate } from "@/app/modules/engine/lib/template";
-import { resolveConfigSecret } from "@/lib/credentials";
+import { resolveConnectionSecret } from "@/lib/resolve-connection-secret";
 import type { ExecutorArgs, ExecutorResult } from "./index";
 
 const TIMEOUT_MS = 15_000;
@@ -17,9 +17,9 @@ function parseRepo(raw: string): { owner: string; repo: string } {
  * GitHub Create Issue — POST https://api.github.com/repos/{owner}/{repo}/issues
  * Requires a token with issues:write on the repository.
  */
-export async function githubCreateIssue({ node, item, userId }: ExecutorArgs): Promise<ExecutorResult> {
+export async function githubCreateIssue({ node, item, userId, workflowId }: ExecutorArgs): Promise<ExecutorResult> {
     const config = node.data.config ?? {};
-    const token = await resolveConfigSecret(userId, config, "token");
+    const token = await resolveConnectionSecret({ provider: "github", userId, config, field: "token", workflowId });
     if (!token) {
         throw new Error("GitHub Create Issue: access token is required — configure a credential or an inline token on the node.");
     }

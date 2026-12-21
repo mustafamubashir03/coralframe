@@ -167,6 +167,9 @@ export const NODE_TYPES: NodeType[] = [
             { key: "model", label: "Model", type: "text", placeholder: "openai/gpt-4o-mini" },
             { key: "systemPrompt", label: "System prompt (optional)", type: "textarea", placeholder: "You are a careful automation assistant…" },
             { key: "prompt", label: "Prompt", type: "textarea", placeholder: "Summarize: {{text}}" },
+            { key: "jsonOutput", label: "JSON output", type: "select", options: ["false", "true"] },
+            { key: "requiredFields", label: "Required JSON fields (comma separated)", type: "text", placeholder: "category, priority, summary" },
+            { key: "connectionSource", label: "Connection source", type: "select", options: ["vault", "platform"] },
         ],
         sampleFields: ["response"],
     },
@@ -182,6 +185,7 @@ export const NODE_TYPES: NodeType[] = [
         config: [
             { key: "botToken", label: "Bot token", type: "text", placeholder: "123456789:AA..." },
             { key: "chatId", label: "Chat ID", type: "text", placeholder: "{{chat_id}}" },
+            { key: "connectionSource", label: "Connection source", type: "select", options: ["vault", "platform"] },
             { key: "text", label: "Message text", type: "textarea", placeholder: "{{message}}" },
         ],
         sampleFields: ["message_id", "text", "ok"],
@@ -198,6 +202,7 @@ export const NODE_TYPES: NodeType[] = [
         config: [
             { key: "token", label: "Access token", type: "text", placeholder: "ghp_..." },
             { key: "repo", label: "Repository (owner/name)", type: "text", placeholder: "octo-org/octo-repo" },
+            { key: "connectionSource", label: "Connection source", type: "select", options: ["vault", "platform"] },
             { key: "title", label: "Title", type: "text", placeholder: "{{title}}" },
             { key: "body", label: "Body", type: "textarea", placeholder: "{{body}}" },
         ],
@@ -215,6 +220,9 @@ export const NODE_TYPES: NodeType[] = [
         config: [
             { key: "token", label: "Integration token", type: "text", placeholder: "secret_..." },
             { key: "databaseId", label: "Database ID", type: "text", placeholder: "" },
+            { key: "properties", label: "Property mapping (JSON, optional)", type: "textarea", placeholder: '{"Name":{"type":"title","value":"{{ticketId}}"}}' },
+            { key: "optionalProperties", label: "Optional properties (comma separated)", type: "text", placeholder: "Customer email, Source URL" },
+            { key: "connectionSource", label: "Connection source", type: "select", options: ["vault", "platform"] },
             { key: "title", label: "Title", type: "text", placeholder: "{{title}}" },
         ],
         sampleFields: ["id", "url"],
@@ -231,7 +239,9 @@ export const NODE_TYPES: NodeType[] = [
         config: [
             { key: "token", label: "Access token", type: "text", placeholder: "ya29.… (calendar.events scope)" },
             { key: "calendarId", label: "Calendar ID", type: "text", placeholder: "primary" },
+            { key: "connectionSource", label: "Connection source", type: "select", options: ["vault", "platform"] },
             { key: "summary", label: "Summary", type: "text", placeholder: "{{title}}" },
+            { key: "description", label: "Description (optional)", type: "textarea", placeholder: "Ticket {{ticketId}} — {{ai_summary}}" },
             { key: "start", label: "Start", type: "text", placeholder: "{{start}}" },
             { key: "end", label: "End", type: "text", placeholder: "{{end}}" },
         ],

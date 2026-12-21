@@ -18,6 +18,7 @@ import { getConfigField, getSampleFields, getNode } from "@modules/nodes/lib";
 import { FieldPicker } from "./field-picker";
 import { listWorkspaceCredentials } from "@/app/modules/credentials/actions";
 import { OpenRouterModelSelect } from "@modules/openrouter/components/openrouter-model-select";
+import { QuickCredentialDialog } from "@modules/credentials/components/quick-credential-dialog";
 import { useExecutionOverlay } from "@modules/canvas/components/execution-context";
 import type { WorkflowEdge, WorkflowNode } from "@modules/canvas/lib/types";
 
@@ -40,6 +41,7 @@ function upstreamSampleFields(
 }
 
 export function NodeConfigPanel({
+    workflowId,
     node,
     nodes,
     edges,
@@ -47,6 +49,7 @@ export function NodeConfigPanel({
     onClose,
     onDelete,
 }: {
+    workflowId: string;
     node: WorkflowNode;
     nodes: WorkflowNode[];
     edges: WorkflowEdge[];
@@ -62,6 +65,7 @@ export function NodeConfigPanel({
     const runError = liveRun?.status === "error" ? liveRun.errorMessage : undefined;
     const secretFields = fields.filter((field) => SECRET_FIELD.test(field.key));
     const [credentials, setCredentials] = React.useState<Awaited<ReturnType<typeof listWorkspaceCredentials>>>([]);
+    const [quickOpen, setQuickOpen] = React.useState(false);
     const isAiNode = node.data.nodeType === "ai";
     const aiProvider = String(node.data.config.provider ?? "openrouter");
     const aiCredentials = credentials.filter((cred) => AI_PROVIDERS.has(cred.provider));
@@ -69,7 +73,7 @@ export function NodeConfigPanel({
         let cancelled = false;
         (async () => {
             try {
-                const list = await listWorkspaceCredentials();
+                const list = await listWorkspaceCredentials(workflowId);
                 if (!cancelled) setCredentials(list);
             } catch {
                 // Credential listing is non-critical — the panel still works with inline secrets.
@@ -78,7 +82,10 @@ export function NodeConfigPanel({
         return () => {
             cancelled = true;
         };
-    }, []);
+    }, [workflowId]);
+
+    const sharedCredentials = credentials.filter((cred) => !cred.workflowId);
+    const scopedCredentials = credentials.filter((cred) => cred.workflowId === workflowId);
 
     const credentialId = typeof node.data.config.credentialId === "string" ? (node.data.config.credentialId as string) : "";
     const isSecretKey = (key: string) => SECRET_FIELD.test(key) || key === "credentialId";
@@ -145,9 +152,13 @@ export function NodeConfigPanel({
                             <Label htmlFor="node-credential" className="text-[12px] font-semibold text-foreground">
                                 {isAiNode ? "AI provider credential" : "Credential"}
                             </Label>
-                            <a href="/credentials" className="text-[11px] font-medium text-primary hover:underline">
-                                Manage
-                            </a>
+                            <button
+                                type="button"
+                                onClick={() => setQuickOpen(true)}
+                                className="text-[11px] font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                            >
+                                + Add for this workflow
+                            </button>
                         </div>
                         <select
                             id="node-credential"
@@ -156,15 +167,31 @@ export function NodeConfigPanel({
                             className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring"
                         >
                             <option value="">Inline secret (not encrypted)</option>
-                            {(isAiNode ? aiCredentials : credentials).map((cred) => (
-                                <option key={cred.id} value={cred.id}>
-                                    {cred.name} ({cred.provider})
-                                </option>
-                            ))}
+                            {scopedCredentials.length > 0 && (
+                                <optgroup label="This workflow">
+                                    {(isAiNode
+                                        ? scopedCredentials.filter((cred) => AI_PROVIDERS.has(cred.provider))
+                                        : scopedCredentials
+                                    ).map((cred) => (
+                                        <option key={cred.id} value={cred.id}>{cred.name} ({cred.provider})</option>
+                                    ))}
+                                </optgroup>
+                            )}
+                            {sharedCredentials.length > 0 && (
+                                <optgroup label="Workspace (all workflows)">
+                                    {(isAiNode
+                                        ? sharedCredentials.filter((cred) => AI_PROVIDERS.has(cred.provider))
+                                        : sharedCredentials
+                                    ).map((cred) => (
+                                        <option key={cred.id} value={cred.id}>{cred.name} ({cred.provider})</option>
+                                    ))}
+                                </optgroup>
+                            )}
                         </select>
                         {isAiNode && aiCredentials.length === 0 && (
                             <p className="text-[11px] leading-4 text-muted-foreground">
-                                No AI provider credentials yet — <a href="/credentials" className="text-primary hover:underline">add one</a> and it will appear here.
+                                No AI credentials here yet — use &ldquo;Add for this workflow&rdquo; above, or add one in{" "}
+                                <a href="/credentials" className="text-primary hover:underline">Credentials</a>.
                             </p>
                         )}
                         {credentialId && (
@@ -253,6 +280,16 @@ export function NodeConfigPanel({
                     })
                 )}
             </div>
+
+            <QuickCredentialDialog
+                workflowId={workflowId}
+                open={quickOpen}
+                onOpenChange={setQuickOpen}
+                onCreated={async (credentialId) => {
+                    setCredentials(await listWorkspaceCredentials(workflowId));
+                    setCredentialId(credentialId);
+                }}
+            />
 
             <footer className="flex shrink-0 items-center justify-between border-t border-border/70 p-3">
                 <span className="text-[10px] font-mono uppercase tracking-wide text-muted-foreground/70">

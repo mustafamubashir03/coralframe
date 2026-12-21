@@ -20,6 +20,7 @@ const PATH_CRUMBS: Record<string, Crumb[]> = {
     "/templates": [{ label: "Workflows", href: "/" }, { label: "Templates" }],
     "/executions": [{ label: "Workflows", href: "/" }, { label: "Executions" }],
     "/credentials": [{ label: "Workflows", href: "/" }, { label: "Credentials" }],
+    "/settings": [{ label: "Workflows", href: "/" }, { label: "Demo workspace" }],
 };
 
 const PATH_PREFIX_CRUMBS: Array<{ prefix: string; crumbs: Crumb[] }> = [

@@ -26,6 +26,7 @@ export async function executeCanvasNode(
     node: WorkflowNode,
     executionId: string,
     userId: string,
+    workflowId?: string,
 ): Promise<Partial<WorkflowStateType>> {
     const startedAt = new Date();
     const input = (state.item ?? {}) as Record<string, unknown>;
@@ -45,7 +46,7 @@ export async function executeCanvasNode(
     await publishNodeStatus(executionId, { nodeId: node.id, status: "running" });
 
     try {
-        const result = await runNode({ node, item: input, executionId, userId });
+        const result = await runNode({ node, item: input, executionId, userId, workflowId });
         const finishedAt = new Date();
         const output = result.output ?? result.item ?? {};
         const nextItem = (result.item ?? input) as Record<string, unknown>;

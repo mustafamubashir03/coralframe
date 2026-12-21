@@ -22,6 +22,7 @@ export function compileWorkflow(
     edges: WorkflowEdge[],
     executionId: string,
     userId: string,
+    workflowId?: string,
 ) {
     const trigger = findTrigger(nodes);
     if (!trigger) throw new Error("Workflow need a trigger node")
@@ -30,7 +31,7 @@ export function compileWorkflow(
     // as `string` — chained addNode() calls would leave it `never`.
     const actions: Record<string, (state: WorkflowStateType) => Promise<Partial<WorkflowStateType>>> = {};
     for (const node of nodes) {
-        actions[node.id] = async (state) => executeCanvasNode(state, node, executionId, userId);
+        actions[node.id] = async (state) => executeCanvasNode(state, node, executionId, userId, workflowId);
     }
 
     const graph = new StateGraph(WorkflowState).addNode(actions);

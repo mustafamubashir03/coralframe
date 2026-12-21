@@ -356,7 +356,7 @@ The app is organized into **three route groups** (`(auth)`, `(root)`, `(editor)`
 | `/executions` | [app/(root)/executions/page.tsx](app/(root)/executions/page.tsx) | Latest 25 runs across the workspace (`getExecutions` default limit) |
 | `/executions/[id]` | [app/(root)/executions/[id]/page.tsx](app/(root)/executions/[id]/page.tsx) + `RetryExecutionButton` | Step timeline; redacted JSON IO per step; retry |
 | `/templates` | [app/(root)/templates/page.tsx](app/(root)/templates/page.tsx) + `TemplateGallery` | 10 starter graphs; `UseTemplateButton` → `createWorkflowFromTemplate` |
-| `/credentials` | [app/(root)/credentials/page.tsx](app/(root)/credentials/page.tsx) + `CredentialsClient` | List/create/test/delete AES-256-GCM credentials; values never round-trip |
+| `/credentials` | [app/(root)/credentials/page.tsx](app/(root)/credentials/page.tsx) + `CredentialsClient` | Provider-first vault UI: pick a provider → paste its key → auto-filled executor field → save & test. List/test/delete AES-256-GCM credentials; values never round-trip |
 | `/sign-in` | [app/(auth)/sign-in/page.tsx](app/(auth)/sign-in/page.tsx) + `SigninForm` | Email/password + OAuth; `requireUnAuth` gate; `safeCallbackURL` same-origin enforcement |
 
 **Shared UI primitives actually used by the app** (of the 64 vendored ones; verified by import scan): `alert-dialog, avatar, badge, button, card, dialog, dropdown-menu, empty, input, label, mode-toggle, popover, select, separator, spinner, switch, table, textarea` — plus app-local `BrandMark`, `CopyButton`, `ModeToggle` (re-export of the ui primitive), `ThemeProvider`.
@@ -403,7 +403,7 @@ The largest module by interaction complexity. Four sub-areas:
 - [workflow-builder.tsx](app/modules/canvas/components/workflow-builder.tsx#L41) — the orchestrator: holds `useNodesState`/`useEdgesState`, palette collapse (localStorage + `useSyncExternalStore`), `addNodeAtCenter` with cascade offset, render-time state reconciliation (selected node deleted → deselect; selection → reopen inspector; run finished → 5 s dismissible terminal chip), layout: palette | canvas (+status chips) | inspector.
 - [canvas.tsx](app/modules/canvas/components/canvas.tsx#L39) — the `<ReactFlow>` surface: single `nodeTypes` map (`workflow` → `BaseNode`), single `edgeTypes` map (`workflow` → `WorkflowEdgeComponent`), drop handler for palette drags (`application/x-coralframe-node`), `deleteKeyCode="Backspace"`, minZoom .3 / maxZoom 1.75, minimap. New in the working tree: `defaultEdgeOptions` with library-native animated arrowheads ([:82-93](app/modules/canvas/components/canvas.tsx#L82)), explicit dotted `Background` colors, a `bg-canvas` surface, and a hydration-safe dark-mode check via `useSyncExternalStore` ([:21-25](app/modules/canvas/components/canvas.tsx#L21), [:41-54](app/modules/canvas/components/canvas.tsx#L41)) so server and first client render agree.
 - [nodes/base-node.tsx](app/modules/canvas/components/nodes/base-node.tsx#L65) — the one node renderer: icon tile, label, live status glyph (lucide spinner/check/X + `cf-node-pop` animation), hover error tooltip, delete button, per-type source handles (IF: true/false; Switch: one per case + `default`; else registry outputs), target handle hidden for triggers.
-- [node-config-panel.tsx](app/modules/canvas/components/node-config-panel.tsx#L42) — the inspector: registry-driven form fields, credential dropdown (filters AI providers for AI nodes), secret fields become read-only "Provided by credential" when a `credentialId` is set, `{{field}}` token picker fed by **upstream** sample fields, run-error banner from the overlay.
+- [node-config-panel.tsx](app/modules/canvas/components/node-config-panel.tsx#L42) — the inspector: registry-driven form fields, credential dropdown grouped into **"This workflow"** and **"Workspace (all workflows)"** (filters AI providers for AI nodes), an **"+ Add for this workflow"** button that opens `QuickCredentialDialog` and auto-selects the new key, secret fields become read-only "Provided by credential" when a `credentialId` is set, `{{field}}` token picker fed by **upstream** sample fields, run-error banner from the overlay.
 - [execution-context.tsx](app/modules/canvas/components/execution-context.tsx#L37) — `ExecutionOverlayProvider(workflowId)`: owns `executionId` + overlay map; merges realtime + poll; **adopts the latest run on mount** (mid-run refresh survival); `startRun` calls `triggerWorkflow`. The mount fetch deliberately uses a `cancelled` flag instead of `AbortController` — aborting produced an `AbortError` that the dev overlay reported as an unhandled rejection ([:70-103](app/modules/canvas/components/execution-context.tsx#L70)). `useExecutionOverlay` falls back to an inert overlay outside the provider.
 - [save-status-context.tsx](app/modules/canvas/components/save-status-context.tsx) / [save-indicator.tsx](app/modules/canvas/components/save-indicator.tsx) — `idle → saving → saved | error` bridge between autosave and the nav pill.
 - [node-palette.tsx](app/modules/canvas/components/node-palette.tsx) — searchable, categorized (trigger/transform/AI/action) draggable step library; collapses to a 64 px rail; state persisted in `localStorage` (`coralframe:palette-collapsed`).
@@ -469,8 +469,8 @@ The largest module by interaction complexity. Four sub-areas:
 
 ### 7.7 `app/modules/credentials` — the vault
 
-- **`app/modules/credentials/actions/index.ts`** — `listWorkspaceCredentials` ([:11](app/modules/credentials/actions/index.ts#L11), now reads through `listCredentialsCached`), `createWorkspaceCredential` ([:16](app/modules/credentials/actions/index.ts#L16), trims, drops empty key/values, requires ≥1 secret), `updateWorkspaceCredential` ([:43](app/modules/credentials/actions/index.ts#L43), partial re-encrypt), `deleteWorkspaceCredential` ([:58](app/modules/credentials/actions/index.ts#L58), deleteMany scoped to owner), `testWorkspaceCredential` ([:66](app/modules/credentials/actions/index.ts#L66), thin wrapper over `lib/credential-validation.ts` — **now wired to the UI**), `redactWorkflowGraph` ([:72](app/modules/credentials/actions/index.ts#L72), helper; unused — see §22). Every write invalidates `credentials:{userId}` with `updateTag`. `lib/credentials-cache.ts` (new) is the cached listing wrapper.
-- **`app/modules/credentials/components/credentials-manager.tsx`** — `CredentialsClient`: list (metadata only), create dialog (provider dropdown, single key/value pair per creation), delete confirmation. The value input is `type="password"`; **the value is never rendered back**.
+- **`app/modules/credentials/actions/index.ts`** — `listWorkspaceCredentials(workflowId?)` ([:11](app/modules/credentials/actions/index.ts#L11), reads through `listCredentialsCached`; with an id it returns workspace keys **plus** that workflow's own keys), `createWorkspaceCredential(name, provider, payload, workflowId?)` ([:16](app/modules/credentials/actions/index.ts#L16), trims, drops empty key/values, requires ≥1 secret, verifies workflow ownership before creating a scoped row), `updateWorkspaceCredential` ([:43](app/modules/credentials/actions/index.ts#L43), partial re-encrypt), `deleteWorkspaceCredential` ([:58](app/modules/credentials/actions/index.ts#L58), deleteMany scoped to owner), `testWorkspaceCredential` ([:66](app/modules/credentials/actions/index.ts#L66), thin wrapper over `lib/credential-validation.ts` — **now wired to the UI**), `redactWorkflowGraph` ([:72](app/modules/credentials/actions/index.ts#L72), helper; unused — see §22). Every write invalidates `credentials:{userId}` with `updateTag`. `lib/credentials-cache.ts` (new) is the cached listing wrapper. Provider metadata (labels, canonical field, placeholder, token-shape detection) lives in [`app/modules/credentials/lib/providers.ts`](app/modules/credentials/lib/providers.ts); [`quick-credential-dialog.tsx`](app/modules/credentials/components/quick-credential-dialog.tsx) is the inline scoped-credential form used from the node inspector.
+- **`app/modules/credentials/components/credentials-manager.tsx`** — `CredentialsClient`: list (metadata only), **guided create dialog** (friendly provider picker that auto-fills the executor field name and a suggested label, show/hide secret input, provider-specific hint/placeholder, "advanced" override for the field key, a summary line, and advisory warnings when the pasted token shape or the label disagrees with the selected provider — with one-click "Switch to GitHub/OpenRouter/…"), save & auto-test, delete confirmation. The value input is `type="password"`; **the value is never rendered back**. See §24 W27.
 
 ### 7.8 `app/modules/openrouter` — model catalogue
 
@@ -657,9 +657,9 @@ Why return an object instead of throwing: webhook callers need to translate fail
 
 **Decryption** — `decryptCredential` ([:54-70](lib/credentials.ts#L54)): length sanity check (≥29 B) → split iv/tag/ct → GCM verify → JSON.parse → must be a plain object (not array/null) else throw.
 
-**CRUD** — `listCredentials`/`createCredential`/`updateCredential`/`deleteCredential` ([:81](lib/credentials.ts#L81)/[:89](lib/credentials.ts#L89)/[:102](lib/credentials.ts#L102)/[:121](lib/credentials.ts#L121)): all owner-scoped (`userId` in `where`), selects exclude `encryptedData` (metadata only). `updateCredential` re-encrypts only when `payload` provided; `deleteCredential` uses `deleteMany` (returns bool) — never throws on missing row.
+**CRUD** — `listCredentials`/`createCredential`/`updateCredential`/`deleteCredential` ([:85](lib/credentials.ts#L85)/[:93](lib/credentials.ts#L93)/[:106](lib/credentials.ts#L106)/[:125](lib/credentials.ts#L125)): all owner-scoped (`userId` in `where`), selects exclude `encryptedData` (metadata only). `listCredentials(userId, workflowId?)` includes workspace keys plus the given workflow's keys; `createCredential(..., workflowId?)` verifies the workflow belongs to the user before storing a scoped row. `updateCredential` re-encrypts only when `payload` provided; `deleteCredential` uses `deleteMany` (returns bool) — never throws on missing row.
 
-**Resolution at run time** — `resolveCredential` ([:131-144](lib/credentials.ts#L131)): owner-scoped `findFirst`; throws `"Credential not found for this workspace"` if absent/foreign. Decrypted payloads **must not** leave the server.
+**Resolution at run time** — `resolveCredential` ([:135-148](lib/credentials.ts#L135)): owner-scoped `findFirst`, narrowed by `OR: [{workflowId: null}, {workflowId}]` when the engine passes a workflow id; throws `"Credential not found for this workflow or workspace"` if absent, foreign, or belonging to a different workflow. Decrypted payloads **must not** leave the server.
 
 **Field fallback ladder** — `resolveConfigSecret` ([:147-162](lib/credentials.ts#L147)):
 
@@ -1330,6 +1330,7 @@ erDiagram
   user ||--o{ account : "has"
   user ||--o{ workflow : "owns"
   user ||--o{ credential : "owns"
+  workflow ||--o{ credential : "scopes (nullable)"
   workflow ||--o{ execution : "runs as"
   execution ||--o{ executionStep : "records"
   execution ||--o{ execution : "retryOf (self-link)"
@@ -1403,6 +1404,7 @@ erDiagram
     string provider
     bytes encryptedData "iv‖tag‖ct (AES-256-GCM)"
     string userId FK
+    string workflowId FK "nullable; null = workspace-wide"
   }
 ```
 
@@ -1412,9 +1414,9 @@ erDiagram
 - **`workflow`** — the graph *is* the row: `nodes`/`edges` JSONB with `[]` defaults. `@@index([userId, updatedAt(sort: Desc)])` serves the dashboard sort; `@@index([userId])` serves isolation checks. No optimistic-concurrency column — autosave is last-write-wins (§22).
 - **`execution`** — denormalized run record. `data` starts as the trigger payload (set at dispatch) and is **overwritten** with the final payload at completion ([run-workflow.ts:29-36](app/modules/engine/lib/run-workflow.ts#L29)) — the original input is only recoverable if the final item equals it or via retry history. Indexes: `[workflowId]`, `[workflowId, startedAt Desc]` (added by `20261114000002_add_workflow_indexes`).
 - **`executionStep`** — per-node IO. `input` is the payload *as seen by the node* (full item, pre-node), `output` the node's `output` (falls back to `item`). `error` is `TEXT NOT NULL` — empty string means OK; truncated to 1000 chars on failure.
-- **`credential`** — single blob `encryptedData` (`iv‖tag‖ct`), never selected into the UI; provider is a free string (registry: `openrouter|openai|anthropic|google|github|notion|telegram|custom`).
+- **`credential`** — single blob `encryptedData` (`iv‖tag‖ct`), never selected into the UI; provider is a free string (registry: `openrouter|openai|anthropic|google|github|notion|telegram|custom`). `workflowId` is **nullable**: `NULL` means the key is visible to every workflow in the workspace, a value scopes it to one workflow and is enforced on every resolution path (§14.3).
 
-### 12.3 Migrations (5)
+### 12.3 Migrations (6)
 
 | Migration | Contents |
 |---|---|
@@ -1423,6 +1425,7 @@ erDiagram
 | `20261114000002_add_workflow_indexes` | Composite `userId+updatedAt`, `workflowId+startedAt` indexes (re-created replacement for a deleted `20261113231927_add_workflow_indexes` — see §21) |
 | `20261115115752_add_credentials` | `credential` table (`BYTEA encryptedData`) |
 | `20261115210441_add_execution_retry_of` | `Execution.retryOfId` TEXT + self-FK `Execution_retryOfId_fkey` (ON DELETE SET NULL) |
+| `20261208000000_add_credential_workflow_scope` | `credential.workflowId` TEXT (nullable) + self-scoping FK to `Workflow` (ON DELETE CASCADE) + `@@index([userId, workflowId])`. NULL preserves old workspace-wide behaviour |
 
 Prisma 7 doesn't use `url = env(...)` in the datasource block; connection comes from the **driver adapter** (`@prisma/adapter-pg`) at runtime and from `datasource.url` in [prisma.config.ts](prisma.config.ts) for CLI. `DIRECT_URL` falls back to `DATABASE_URL` — on pooled Neon, prefer setting `DIRECT_URL` (migrations through pgBouncer cause advisory-lock pain — [Doc] comment in prisma.config.ts).
 
@@ -1510,7 +1513,7 @@ So the proxy protects only `/`. Every other protected page still enforces auth *
 
 Covered in §8.5. Additional properties:
 
-- Ownership enforced at `resolveCredential` — one workspace cannot spend another's credential.
+- Ownership enforced at `resolveCredential` — one workspace cannot spend another's credential. Workflow scoping is additionally enforced at run time: `runWorkflow` passes `workflow.id` → `compileWorkflow` → `executeCanvasNode` → `runNode` → each secret-using executor → `resolveConfigSecret`/`resolveCredential`; webhook routes pass the same id from their path parameter. A key created for workflow A cannot be spent by workflow B even if a node in B carries its id.
 - Ciphertext blob is opaque (`Bytes`); swapping envelopes between rows fails GCM verify (authentication tag mismatch) — test asserts round-trip tamper failure ([lib/credentials.test.ts](lib/credentials.test.ts)).
 - The vault has **no rotate/re-encrypt-all function** — key rotation = manual (documented as limitation; re-encrypt per credential via update).
 - `CREDENTIALS_ENCRYPTION_KEY` **is** in `.env.example` (with the `openssl rand -hex 32` hint) and is called out by the README's "Security & credentials" section. One gap: `.env.example` omits `GOOGLE_REFRESH_TOKEN` and the `INNGEST_*` keys — see §19/§22.7.
@@ -1984,6 +1987,10 @@ flowchart LR
 
 **W26 — Retrying a succeeded run re-feeds its final output** *[Debt]*. `Execution.data` is overwritten with the final payload at success, so `retryExecution` seeds that value as input. After a failure, `data` still holds the trigger input. Fix: not implemented — a dedicated `input` column on `Execution` would remove the asymmetry (§10.8, §22.8).
 
+**W28 — All credentials were workspace-wide** *[Impl]*. Symptom: a key added for one automation appeared in every workflow's node inspector and could be spent from anywhere in the workspace — no way to keep a token private to one flow. Fix: nullable `Credential.workflowId` (migration `20261208000000`), owner-verified create, scoped listing, and resolution-time enforcement threaded from `runWorkflow` through every secret-using executor and all three webhook routes (§12, §14.3). A new inline "Add for this workflow" dialog in the inspector creates and auto-selects a scoped key. Residue: `workflowId` is optional on `ExecutorArgs`, so direct unit calls without it keep the legacy workspace-wide behaviour; tests do not yet assert cross-workflow rejection.
+
+**W27 — Credential creation was technically correct but confusing** *[Impl]*. Symptom: a user named a credential "Github token", selected provider `openrouter`, was shown field name `token` with the cryptic note "Matches the executor field convention", and pasted an `sk-or-v1-...` key — a GitHub/OpenRouter mismatch that still saved and could mislead later node wiring. Cause: the dialog defaulted provider to `openrouter` but field key to `token`, exposed the raw field name as a required-looking input, required a manually typed name, and gave no provider-specific guidance or verification. Fix in [credentials-manager.tsx](app/modules/credentials/components/credentials-manager.tsx): provider-first flow with friendly labels; selecting a provider auto-fills its canonical field (`apiKey`/`token`/`botToken`/`refreshToken`) and suggested name; the field key is hidden behind an Advanced disclosure with a plain-language summary; the secret input has show/hide and a provider-shaped placeholder; token-shape detection warns on a mismatch and offers one-click provider switching (also warns when the *name* mentions a different provider); name is optional; saving runs the credential test immediately so the row shows Connected/Not working. Residue: token detection is advisory only (non-standard keys still save), and the Test action still uses each provider's light read endpoint with a 10 s timeout (§20/W20).
+
 ---
 
 ## 25. Library Map — Where Each Library Actually Runs and Why
@@ -2038,7 +2045,7 @@ Scope conventions: `node_modules/`, `.next/`, `generated/prisma/`, `*.tsbuildinf
 | `lib/` (prisma, auth, auth-client, credentials, credentials-cache, credential-validation, redact, ssrf, google-oauth, highlighter, utils + 3 tests) | 14 | fully analyzed |
 | `hooks/` (use-mobile, use-highlighted-code) | 2 | analyzed (both effectively unused) |
 | `components/` (brand-mark, copy-button, mode-toggle, theme-provider + 64 ui) | 68 | analyzed via usage scan |
-| `prisma/` (schema + 4 migrations + lock) | 6 | fully analyzed |
+| `prisma/` (schema + 6 migrations + lock) | 8 | fully analyzed |
 | README.md, AGENTS.md, skills-lock.json | 3 | read (README preserved in §21; AGENTS.md per repo instructions) |
 | **Total deep-analyzed** | **≈ 154 source files** | plus 64-file UI kit scan; includes the 3 new untracked files |
 

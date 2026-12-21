@@ -53,11 +53,12 @@
 
 /* Design-system tokens for brand gradient + dark-mode-adapted coral */
 :root {
-  /* Limestone deep-ruby -> coral gradient stops for primary actions */
-  --gp-from: oklch(0.60 0.24 19);
-  --gp-to: oklch(0.47 0.245 18.2);
-  --gp-from-hover: oklch(0.56 0.24 19);
-  --gp-to-hover: oklch(0.43 0.245 18.2);
+  /* Same two stops as the brand mark: #E0234E (ruby) -> #FF4E6B (coral).
+     The button uses the same bottom-left -> top-right direction as the logo. */
+  --gp-from: oklch(0.556 0.228 18.2);
+  --gp-to: oklch(0.67 0.205 16);
+  --gp-from-hover: oklch(0.60 0.235 18.2);
+  --gp-to-hover: oklch(0.71 0.21 16);
   --tile-raised-light: inset 0 1px 0 0 rgb(255 255 255 / 0.6), 0 1px 2px rgb(0 0 0 / 0.06), 0 0 0 1px rgb(0 0 0 / 0.03);
 }
 
@@ -115,11 +116,11 @@
 }
 
 .dark {
-  /* Less saturated, slightly lighter coral for dark mode (not the light-mode ruby) */
-  --gp-from: oklch(0.72 0.185 16);
-  --gp-to: oklch(0.60 0.215 15);
-  --gp-from-hover: oklch(0.76 0.165 16);
-  --gp-to-hover: oklch(0.63 0.205 15);
+  /* Same brand hue as the logo, deepened so white labels keep contrast. */
+  --gp-from: oklch(0.60 0.225 18.2);
+  --gp-to: oklch(0.52 0.225 18.2);
+  --gp-from-hover: oklch(0.64 0.23 18.2);
+  --gp-to-hover: oklch(0.56 0.23 18.2);
   --tile-raised-dark: inset 0 1px 0 0 rgb(255 255 255 / 0.05), 0 1px 2px rgb(0 0 0 / 0.5), 0 0 0 1px rgb(255 255 255 / 0.04);
 
   /* CoralFrame Tech Dark Theme (#0C0E14 background) */
@@ -314,6 +315,32 @@
     inset 0 1px 0 0 rgb(255 255 255 / 0.06),
     0 2px 8px rgb(0 0 0 / 0.45),
     0 12px 36px -12px rgb(234 40 69 / 0.38);
+}
+
+/* Inset "well" for inputs and read-only summaries — light catches the top edge,
+   the field itself looks pressed into the surface. Decoration only: contrast and
+   focus rings come from the Tailwind classes on the element. */
+.cf-well {
+  background-image: linear-gradient(180deg, color-mix(in oklch, var(--card), var(--foreground) 2%), var(--card));
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.06), inset 0 0 0 1px rgb(255 255 255 / 0.28);
+}
+.dark .cf-well {
+  background-image: linear-gradient(180deg, color-mix(in oklch, var(--card), var(--foreground) 4%), var(--card));
+  box-shadow: inset 0 1px 3px rgb(0 0 0 / 0.42), inset 0 0 0 1px rgb(255 255 255 / 0.035);
+}
+
+/* Soft raised sheet for lists and panels — a shadow above, a hairline below. */
+.cf-raised {
+  box-shadow:
+    0 1px 1px rgb(0 0 0 / 0.04),
+    0 10px 24px -16px rgb(0 0 0 / 0.35),
+    inset 0 1px 0 rgb(255 255 255 / 0.65);
+}
+.dark .cf-raised {
+  box-shadow:
+    0 1px 1px rgb(0 0 0 / 0.3),
+    0 12px 28px -18px rgb(0 0 0 / 0.7),
+    inset 0 1px 0 rgb(255 255 255 / 0.045);
 }
 
 /* Faint inner-highlight glass for small decorative chips on dark brand rails */

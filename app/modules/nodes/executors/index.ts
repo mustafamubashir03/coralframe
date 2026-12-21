@@ -19,6 +19,8 @@ export type ExecutorArgs = {
     executionId: string;
     /** Owner of the workspace this execution belongs to. */
     userId: string;
+    /** Workflow being executed — gates workflow-scoped credentials at run time. */
+    workflowId?: string;
 };
 
 export type ExecutorResult = {

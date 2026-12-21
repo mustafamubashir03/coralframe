@@ -19,6 +19,7 @@ model User {
   accounts      Account[]
   workflows     Workflow[]
   credentials   Credential[]
+  settings      WorkspaceSetting[]
 
   @@map("user")
 }
@@ -95,6 +96,7 @@ model Workflow {
   userId     String
   user       User        @relation(fields: [userId], references: [id], onDelete: Cascade)
   executions Execution[]
+  credentials Credential[]
   createdAt  DateTime    @default(now())
   updatedAt  DateTime    @updatedAt
 
@@ -121,18 +123,37 @@ model Execution {
 }
 
 model Credential {
-  id            String   @id @default(cuid())
+  id            String    @id @default(cuid())
   name          String
   provider      String
   /** AES-256-GCM ciphertext: 12-byte IV || 16-byte tag || ciphertext (single blob). */
   encryptedData Bytes
   userId        String
-  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// NULL = workspace-wide; a value scopes the credential to one workflow.
+  workflowId    String?
+  workflow      Workflow? @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
 
   @@index([userId])
+  @@index([userId, workflowId])
   @@map("credential")
+}
+
+/// Demo workspace configuration. Contains resource identifiers only —
+/// never secrets. Connections still use env references or the encrypted vault.
+model WorkspaceSetting {
+  id        String   @id @default(cuid())
+  userId    String   @unique
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// { githubRepo, notionDatabaseId, telegramChatId, googleCalendarId }
+  resources Json     @default("{}")
+  /// { githubRepo: "verified" | "configured_unverified" | ... }
+  verified  Json     @default("{}")
+  updatedAt DateTime @updatedAt
+
+  @@map("workspace_setting")
 }
 
 model ExecutionStep {

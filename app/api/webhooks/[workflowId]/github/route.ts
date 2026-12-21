@@ -64,7 +64,7 @@ export async function POST(
         throw error;
     }
 
-    const secret = await resolveConfigSecret(workflow.userId, config, "secret");
+    const secret = await resolveConfigSecret(workflow.userId, config, "secret", workflowId);
     if (secret) {
         const signature = request.headers.get("x-hub-signature-256") ?? "";
         if (!safeEqual(sign256(secret, raw), signature)) {

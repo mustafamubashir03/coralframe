@@ -46,7 +46,7 @@ async function handleWebhook(
     }
 
     const config = (triggerNode.data.config ?? {}) as Record<string, unknown>;
-    const secret = await resolveConfigSecret(workflow.userId, config, "secret");
+    const secret = await resolveConfigSecret(workflow.userId, config, "secret", workflowId);
     if (secret && !safeEqual(secret, request.headers.get("x-webhook-secret") ?? "")) {
         return Response.json({ error: "Invalid webhook secret." }, { status: 401 });
     }

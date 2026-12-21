@@ -7,16 +7,17 @@ import { listCredentialsCached } from "@/lib/credentials-cache";
 import { testCredential as validateCredential } from "@/lib/credential-validation";
 import { redactValue } from "@/lib/redact";
 
-/** List the workspace's credentials — metadata only, never secret material. */
-export async function listWorkspaceCredentials() {
+/** List credentials for a workflow: workspace-wide + that workflow's own. */
+export async function listWorkspaceCredentials(workflowId?: string) {
     const user = await requireAuth();
-    return listCredentialsCached(user.id);
+    return listCredentialsCached(user.id, workflowId);
 }
 
 export async function createWorkspaceCredential(
     name: string,
     provider: string,
     payload: Record<string, string>,
+    workflowId?: string,
 ) {
     const user = await requireAuth();
     const trimmedName = String(name ?? "").trim();
@@ -35,7 +36,7 @@ export async function createWorkspaceCredential(
         return { ok: false as const, error: "Provide at least one secret value." };
     }
 
-    const credential = await createCredential(user.id, trimmedName, trimmedProvider, clean);
+    const credential = await createCredential(user.id, trimmedName, trimmedProvider, clean, workflowId);
     updateTag(`credentials:${user.id}`);
     return { ok: true as const, credential };
 }

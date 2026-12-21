@@ -5,6 +5,7 @@ import { ChatOpenAI } from "@langchain/openai";
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import { interpolate } from "../../engine/lib/template";
 import { resolveCredential } from "@/lib/credentials";
+import { platformSecret } from "@/lib/platform-connections";
 import type { ExecutorArgs, ExecutorResult } from "./index";
 
 const PROVIDERS = ["openrouter", "openai", "anthropic", "google"] as const;
@@ -15,13 +16,6 @@ const DEFAULT_MODEL: Record<Provider, string> = {
     openai: "gpt-4o-mini",
     anthropic: "claude-sonnet-4-5",
     google: "gemini-2.5-flash",
-};
-
-const KEY_ENV: Record<Provider, string> = {
-    openrouter: "OPENROUTER_API_KEY",
-    openai: "OPENAI_API_KEY",
-    anthropic: "ANTHROPIC_API_KEY",
-    google: "GOOGLE_API_KEY",
 };
 
 const KEY_CREDENTIAL_FIELD: Record<Provider, string> = {
@@ -43,22 +37,32 @@ function pickModel(provider: Provider, configured: string | undefined) {
  */
 async function resolveProviderKey(
     provider: Provider,
+    workflowId: string | undefined,
     userId: string,
     config: Record<string, unknown>,
 ): Promise<string> {
+    if (String(config.connectionSource ?? "") === "platform") {
+        const platformValue = platformSecret(provider, userId, KEY_CREDENTIAL_FIELD[provider]);
+        if (!platformValue) {
+            throw new Error(`AI: platform connection for ${provider} is not configured for this demo workspace.`);
+        }
+        return platformValue;
+    }
     const credentialId = typeof config.credentialId === "string" ? config.credentialId.trim() : "";
     if (credentialId) {
-        const payload = await resolveCredential(userId, credentialId);
+        const payload = await resolveCredential(userId, credentialId, workflowId);
         const value = payload[KEY_CREDENTIAL_FIELD[provider]] ?? payload.token ?? payload.apiKey ?? payload.password ?? payload.secret;
         if (typeof value === "string" && value.trim()) return value.trim();
         throw new Error(`The selected credential does not contain an API key for ${provider}.`);
     }
     const inline = config[KEY_CREDENTIAL_FIELD[provider]];
     if (typeof inline === "string" && inline.trim()) return inline.trim();
-    const envValue = process.env[KEY_ENV[provider]];
+    // Deployment-level keys are platform connections: only the demo workspace
+    // may spend them. Other users must supply their own credential or inline key.
+    const envValue = platformSecret(provider, userId, KEY_CREDENTIAL_FIELD[provider]);
     if (envValue) return envValue;
     throw new Error(
-        `AI: no ${provider} credential configured. Add it in Credentials, or set ${KEY_ENV[provider]} for the deployment.`
+        `AI: no ${provider} credential configured. Add one in Credentials (or inline on the node).`
     );
 }
 
@@ -76,11 +80,38 @@ function buildModel(provider: Provider, model: string, apiKey: string): BaseChat
 }
 
 /**
- * AI — interpolates the prompt (including {{field}} placeholders), calls the
- * configured chat model, and replaces the running payload with
- * `{ ...item, response }` so downstream steps can read {{response}}.
+ * Parse a structured JSON reply into namespaced item fields.
+ * Exported for unit tests; the executor holds no provider-specific logic here.
  */
-export async function aiExecutor({ node, item, userId }: ExecutorArgs): Promise<ExecutorResult> {
+export function parseStructuredAIOutput(
+    content: string,
+    requiredFields: string[],
+): Record<string, unknown> {
+    const fenced = content.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+    let parsed: unknown;
+    try {
+        parsed = JSON.parse(fenced);
+    } catch {
+        throw new Error("AI: JSON output was requested but the model did not return valid JSON.");
+    }
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw new Error("AI: JSON output must be a top-level object.");
+    }
+    const obj = parsed as Record<string, unknown>;
+    const missing = requiredFields.filter((field) => obj[field] === undefined || obj[field] === null || obj[field] === "");
+    if (missing.length > 0) {
+        throw new Error(`AI: JSON output is missing required field(s): ${missing.join(", ")}.`);
+    }
+    return obj;
+}
+
+/**
+ * AI — interpolates the prompt (including {{field}} placeholders), calls the
+ * configured chat model, and adds `response` (raw text). When `jsonOutput` is
+ * enabled, parsed fields are also exposed as `ai_<field>` and `ai` for
+ * downstream IF/Switch routing — no separate JSON-parse node is needed.
+ */
+export async function aiExecutor({ node, item, userId, workflowId }: ExecutorArgs): Promise<ExecutorResult> {
     const config = node.data.config ?? {};
 
     const provider = String(config.provider ?? "openrouter").toLowerCase() as Provider;
@@ -97,7 +128,7 @@ export async function aiExecutor({ node, item, userId }: ExecutorArgs): Promise<
     const prompt = interpolate(promptTemplate, item);
     const systemPrompt = systemTemplate ? interpolate(systemTemplate, item) : undefined;
 
-    const apiKey = await resolveProviderKey(provider, userId, config);
+    const apiKey = await resolveProviderKey(provider, workflowId, userId, config);
     const model = buildModel(provider, pickModel(provider, config.model as string | undefined), apiKey);
 
     const messages = [
@@ -122,6 +153,20 @@ export async function aiExecutor({ node, item, userId }: ExecutorArgs): Promise<
                 .join("")
             : String(rawContent ?? ""));
 
-    const nextItem = { ...item, response: content };
+    const nextItem: Record<string, unknown> = { ...item, response: content };
+
+    if (String(config.jsonOutput ?? "").trim() === "true") {
+        const required = String(config.requiredFields ?? "")
+            .split(",")
+            .map((field) => field.trim())
+            .filter(Boolean);
+        const structured = parseStructuredAIOutput(content, required);
+        for (const [key, value] of Object.entries(structured)) {
+            nextItem[`ai_${key}`] = value;
+        }
+        nextItem.ai = structured;
+        return { item: nextItem, output: { response: content, ai: structured } };
+    }
+
     return { item: nextItem, output: { response: content } };
 }

@@ -40,7 +40,7 @@ export async function POST(
     }
     const config = (triggerNode.data.config ?? {}) as Record<string, unknown>;
 
-    const secret = await resolveConfigSecret(workflow.userId, config, "secret");
+    const secret = await resolveConfigSecret(workflow.userId, config, "secret", workflowId);
     if (secret && !safeEqual(secret, request.headers.get("x-telegram-bot-api-secret-token") ?? "")) {
         return Response.json({ error: "Invalid secret token." }, { status: 401 });
     }

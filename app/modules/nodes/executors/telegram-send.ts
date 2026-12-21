@@ -1,5 +1,5 @@
 import { interpolate } from "@/app/modules/engine/lib/template";
-import { resolveConfigSecret } from "@/lib/credentials";
+import { resolveConnectionSecret } from "@/lib/resolve-connection-secret";
 import type { ExecutorArgs, ExecutorResult } from "./index";
 
 const TIMEOUT_MS = 15_000;
@@ -8,9 +8,9 @@ const TIMEOUT_MS = 15_000;
  * Telegram Send — sends a message via a bot token.
  * https://core.telegram.org/bots/api#sendmessage
  */
-export async function telegramSend({ node, item, userId }: ExecutorArgs): Promise<ExecutorResult> {
+export async function telegramSend({ node, item, userId, workflowId }: ExecutorArgs): Promise<ExecutorResult> {
     const config = node.data.config ?? {};
-    const botToken = await resolveConfigSecret(userId, config, "botToken");
+    const botToken = await resolveConnectionSecret({ provider: "telegram", userId, config, field: "botToken", workflowId });
     if (!botToken) {
         throw new Error("Telegram Send: bot token is required — configure a credential or an inline token on the node.");
     }
