@@ -61,4 +61,4 @@ prisma/              schema + migrations
 
 - The canvas autosaves (1.5 s debounce) — the navbar pill reflects `saving → saved`.
 - Workflow graphs are persisted as JSON on the `Workflow` model; palette is collapsible, steps draggable/clickable.
-- `.env` is never committed; see `.env.example`. AI coding-agent tooling lives outside the repo (gitignored).
+- `.env` is never committed; see `.env.example`.

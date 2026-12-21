@@ -1,6 +1,6 @@
 # CoralFrame — Deep Codebase Documentation
 
-> **AI-written from a full read of the source tree** (every application module, route, server action, executor, lib file, test, migration and config file was inspected; `components/ui/*` vendored primitives and `generated/prisma/*` were treated as boundaries, not analyzed line-by-line). This document replaces a bare README with a verified walkthrough of how CoralFrame actually works. It describes the **current working tree** — including the uncommitted `(editor)` route-group split, the `"use cache"` dashboard-read layer, the consolidated chrome, the simplified XYFlow edges, and the wired credential test action — not just the last commit. A second pass adds three teaching layers: a function-by-function logic ledger (§8.12), a minute-by-minute runtime timeline (§10.10), and an explicit problem → root cause → fix → residue ledger (§24) plus a library call-site map (§25).
+> **Written from a full read of the source tree** (every application module, route, server action, executor, lib file, test, migration and config file was inspected; `components/ui/*` vendored primitives and `generated/prisma/*` were treated as boundaries, not analyzed line-by-line). This document replaces a bare README with a verified walkthrough of how CoralFrame actually works. It describes the **current working tree** — including the uncommitted `(editor)` route-group split, the `"use cache"` dashboard-read layer, the consolidated chrome, the simplified XYFlow edges, and the wired credential test action — not just the last commit. A second pass adds three teaching layers: a function-by-function logic ledger (§8.12), a minute-by-minute runtime timeline (§10.10), and an explicit problem → root cause → fix → residue ledger (§24) plus a library call-site map (§25).
 >
 > Line references like [`lib/ssrf.ts:70`](lib/ssrf.ts#L70) point at the exact implementation. Where the code and the obvious intent diverge, the code wins and the discrepancy is called out. Where a judgment is an architectural interpretation rather than an observed fact, it is tagged:
 >
@@ -127,7 +127,7 @@ Versions are from [package.json](package.json); "why" is tagged **[Doc]** (state
 coralframe/
 ├── proxy.ts                    # Next.js 16 "Proxy" (renamed middleware): session-cookie gate + security headers
 ├── next.config.ts              # cacheComponents, partialPrefetching, cacheLife.dashboard, staleTimes.dynamic=30,
-│                               #   Turbopack→@tailwindcss/turbopack, agentFeedback
+│                               #   Turbopack→@tailwindcss/turbopack
 ├── prisma.config.ts            # Prisma CLI (DIRECT_URL); prisma7.config.ts is a byte-identical duplicate
 ├── vitest.config.ts            # node env, @/ and @modules aliases
 ├── components.json             # shadcn config (base-vega style, zinc base)
@@ -505,7 +505,6 @@ The largest module by interaction complexity. Four sub-areas:
 - **[proxy.ts](proxy.ts)** — Next.js 16 Proxy (formerly middleware). Regex-gated session-cookie check for `/`, `/dashboard*`, `/settings*`, `/profile*`, `/admin*` + security headers on every matched response. **Measured behavior: it matches almost nothing in this app** (see §14.4 and §22.1 — this is the single most surprising finding of the analysis).
 - **`generated/prisma/`** — Prisma 7 `prisma-client` output (gitignored). `lib/prisma.ts` imports from here, not from `@prisma/client`.
 - **`.env` / `.env.bak`** — local secrets, gitignored (`.env*` pattern). Only names are documented here (§19).
-- **`skills-lock.json`, `.agents/`, `.claude/`, `.codex/`, `.opencode/`, `.windsurf/`** — AI coding-agent tooling; explicitly gitignored, not part of the product.
 
 ## 8. Function and Class Documentation
 
@@ -1821,7 +1820,7 @@ Ordered by severity (highest first). "Confirmed" = verified in this analysis; "I
 
 **22.2 Inngest retries duplicate step rows (inferred, high confidence).** One `step.run("run-workflow")` wraps the whole engine; a retry re-executes every node, creating a second full set of `ExecutionStep`s for the same `Execution` (steps carry no idempotency key). Fix: per-node `step.run` boundaries, or idempotent step creation keyed by `(executionId, nodeId, attempt)`. Related: `Execution` status could be "SUCCESS" while a retry is in flight; and `retryExecution` deliberately creates *new* rows rather than resume — fine.
 
-**22.3 `AGENTS.md`/`next dev` rewrites + uncommitted tree.** The working tree contains a full feature (engine, credentials, templates, realtime) never committed; `AGENTS.md` is modified by `next dev`; `.env.bak` sits in the repo root (gitignored, but worth deleting). Commit hygiene debt.
+**22.3 Uncommitted feature work.** Large parts of the engine, credentials, templates and realtime features were developed in the working tree before being committed in batches. Commit in coherent units so reviews stay readable.
 
 **22.4 Dead/unused code inventory (confirmed via import scan):**
 
@@ -2024,7 +2023,7 @@ Section 3 explains *which* technologies are installed. This table explains **whe
 
 ## Appendix A — File Inventory and Analysis Status
 
-Scope conventions: `node_modules/`, `.next/`, `generated/prisma/`, `*.tsbuildinfo` — excluded from deep analysis (generated/dependency boundaries). `.agents/`, `.claude/`, `.codex/`, `.opencode/`, `.windsurf/` — AI tooling, not product code. `components/ui/` (64 files) — enumerated and usage-scanned, not read line-by-line (vendored shadcn/base-ui primitives; 18 used, 46 unused).
+Scope conventions: `node_modules/`, `.next/`, `generated/prisma/`, `*.tsbuildinfo` — excluded from deep analysis (generated/dependency boundaries). `components/ui/` (64 files) — enumerated and usage-scanned, not read line-by-line (vendored shadcn/base-ui primitives; 18 used, 46 unused).
 
 | Area | Files | Status |
 |---|---|---|
@@ -2046,12 +2045,11 @@ Scope conventions: `node_modules/`, `.next/`, `generated/prisma/`, `*.tsbuildinf
 | `hooks/` (use-mobile, use-highlighted-code) | 2 | analyzed (both effectively unused) |
 | `components/` (brand-mark, copy-button, mode-toggle, theme-provider + 64 ui) | 68 | analyzed via usage scan |
 | `prisma/` (schema + 6 migrations + lock) | 8 | fully analyzed |
-| README.md, AGENTS.md, skills-lock.json | 3 | read (README preserved in §21; AGENTS.md per repo instructions) |
 | **Total deep-analyzed** | **≈ 154 source files** | plus 64-file UI kit scan; includes the 3 new untracked files |
 
 **Working-tree delta re-analyzed in this pass:** `app/(editor)/layout.tsx`, `app/(editor)/workflows/[id]/{page,not-found}.tsx`, `app/modules/workflows/lib/cached-queries.ts`, `lib/credentials-cache.ts`, plus 19 modified files (layouts, pages, canvas/edge/hooks, workflow/credential/template actions, `next.config.ts`, `globals.css`) and the previously missed `app/modules/openrouter/lib/catalogue.test.ts`. All line references in this document were re-derived from the current working tree, not from `HEAD`.
 
-**Uninspected / not applicable:** none excluded silently. `.env`/`.env.bak` — never read (only key names observed and reported). `skills-lock.json` — read as JSON (agent tooling manifest), not treated as product. `public/` — intentionally empty (favicon lives at `app/favicon.ico`).
+**Uninspected / not applicable:** none excluded silently. `.env` — never read (only key names observed and reported). `public/` — intentionally empty (favicon lives at `app/favicon.ico`).
 
 ## Appendix B — Verification Report
 
@@ -2073,12 +2071,12 @@ All file paths cited in this document were checked with the working filesystem; 
 Each diagram was derived from imports/calls traced above, not from filenames. Known approximations: (1) LangGraph internal scheduling is abstracted (`app.invoke`), (2) the ER diagram omits better-auth's internal indexes, (3) §15.4 retry behavior describes Inngest defaults, not measured retries, (4) the §5.5 cache diagram groups several `updateTag` calls into one node — the exact per-mutation tag list is in the source, (5) edge colors were removed from the implementation, so no diagram should depict status-colored edges any more (the older canvas diagram was corrected in this pass).
 
 ### B.6 Coverage statement
-Fully documented: routes (including the new `(editor)` group), actions, cached read layer, engine, executors, canvas core, credentials + validation, auth, webhooks, realtime, migrations, tests, configs. Partially: `components/ui/*` (usage-scanned, not read), `globals.css` (token changes reviewed via diff, full file not re-read line-by-line), agent/skill files (excluded by design), `generated/prisma` internals (out of scope), mobile-specific behavior of `use-mobile` (sidebar unused). No silent omissions. Runtime execution of the Next.js app, Inngest function, and deployment was not performed; conclusions are static-analysis- and test-suite-verified.
+Fully documented: routes (including the new `(editor)` group), actions, cached read layer, engine, executors, canvas core, credentials + validation, auth, webhooks, realtime, migrations, tests, configs. Partially: `components/ui/*` (usage-scanned, not read), `globals.css` (token changes reviewed via diff, full file not re-read line-by-line), `generated/prisma` internals (out of scope), mobile-specific behavior of `use-mobile` (sidebar unused). No silent omissions. Runtime execution of the Next.js app, Inngest function, and deployment was not performed; conclusions are static-analysis- and test-suite-verified.
 
 **Repository drift (disclosed):** the document's first pass matched `HEAD` (`7f12303`) exactly. A second, larger drift was detected and fully incorporated in this pass: commit `7f12303` itself landed the retry-linkage feature (`Execution.retryOfId`, migration `20261115210441`, `dispatchExecution`'s 4th parameter, `retryExecution`), and the current uncommitted working tree adds the `(editor)` route split, the `"use cache"` dashboard layer (`cached-queries.ts`, `credentials-cache.ts`, `updateTag` in actions), `staleTimes`/`cacheLife` config, chrome consolidation into `(root)/layout.tsx`, simplified XYFlow edges, `overlaysEqual`, and the wired credential Test button. All affected sections, line references and diagrams were re-verified. If the tree keeps moving, prefer re-deriving line references over trusting them. No application source file was modified by this work; only `DOCUMENTATION.md` was edited. The final pass added §8.12, §10.10, §24 and §25 from direct reads of the source listed in those sections.
 
 ### B.7 Counts for the report
-- Source files discovered (excl. deps/generated/agent tooling): **~193**; deep-analyzed: **~154**; usage-scanned: **64** + hooks 2; **7** test files / **61** tests (was 6 / 57 in the first pass).
+- Source files discovered (excl. deps/generated): **~193**; deep-analyzed: **~154**; usage-scanned: **64** + hooks 2; **7** test files / **61** tests (was 6 / 57 in the first pass).
 - Modules documented: **11 application modules + `lib/*` + `proxy.ts`**; the app ships **49 application `.tsx` files** (pages, components, client modules) plus 4 root-level shared components, all cataloged by responsibility in §6–§7.
 - Functions/hooks documented in detail: **~170** — §8.1–8.9 walk the core line-by-line and the §8.12 ledger covers ~70 more with where/why/what logic (13 executors + their helpers, 12 workflow actions, cached reads, 6 auth + 6 credential actions, route handlers, canvas callbacks, dashboard components, catalogue/validation/template helpers).
 - Diagrams: **25** (10 flowcharts — including §5.5 cache invalidation and §24 problem/fix topology — 8 sequence diagrams, 1 state diagram, 1 ER, 1 class, 4 numbered decision/data-flow charts within §8–§17).

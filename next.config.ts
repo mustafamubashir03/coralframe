@@ -3,7 +3,6 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   /* config options here */
   experimental: {
-    agentFeedback: true,
     // Reuse client-side router cache for dynamic segments for 30s — revisits
     // within the window skip the server roundtrip entirely. Default is 0.
     staleTimes: { dynamic: 30 },
