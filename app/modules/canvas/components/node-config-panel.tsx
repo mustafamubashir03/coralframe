@@ -14,12 +14,21 @@ import {
     SelectValue,
 } from "@/components/ui/select";
 import { NodeTile } from "@modules/nodes/components/node-tile";
-import { getConfigField, getSampleFields, getNode } from "@modules/nodes/lib";
+import { getConfigField, getSampleFields, getNode, splitConfigFields, type ConfigField } from "@modules/nodes/lib";
 import { FieldPicker } from "./field-picker";
 import { listWorkspaceCredentials } from "@/app/modules/credentials/actions";
+import { testWorkflowNode } from "@/app/modules/workflows/actions";
+import {
+    PINNED_INPUT_KEY,
+    SIDE_EFFECT_WARNING,
+    SOURCE_LABEL,
+    classifyNodeSideEffect,
+    parsePinnedInput,
+} from "@modules/canvas/lib/test-step";
 import { OpenRouterModelSelect } from "@modules/openrouter/components/openrouter-model-select";
 import { QuickCredentialDialog } from "@modules/credentials/components/quick-credential-dialog";
 import { useExecutionOverlay } from "@modules/canvas/components/execution-context";
+import { cn } from "@/lib/utils";
 import type { WorkflowEdge, WorkflowNode } from "@modules/canvas/lib/types";
 
 const SECRET_FIELD = /token|secret|api[-_]?key|password|signature/i;
@@ -59,6 +68,7 @@ export function NodeConfigPanel({
 }) {
     const definition = getNode(node.data.nodeType);
     const fields = getConfigField(node.data.nodeType);
+    const { essential: essentialFields, advanced: advancedFields } = splitConfigFields(fields);
     const upstreamFields = upstreamSampleFields(node, nodes, edges);
     const { overlay } = useExecutionOverlay();
     const liveRun = overlay[node.id];
@@ -66,6 +76,55 @@ export function NodeConfigPanel({
     const secretFields = fields.filter((field) => SECRET_FIELD.test(field.key));
     const [credentials, setCredentials] = React.useState<Awaited<ReturnType<typeof listWorkspaceCredentials>>>([]);
     const [quickOpen, setQuickOpen] = React.useState(false);
+    const savedPin = typeof node.data.config[PINNED_INPUT_KEY] === "string" ? String(node.data.config[PINNED_INPUT_KEY]) : "";
+    const [pinDraft, setPinDraft] = React.useState(savedPin);
+    const [pinError, setPinError] = React.useState<string | null>(null);
+    const [testing, setTesting] = React.useState(false);
+    const [confirmWrite, setConfirmWrite] = React.useState(false);
+    const [testResult, setTestResult] = React.useState<Awaited<ReturnType<typeof testWorkflowNode>> | null>(null);
+    const sideEffect = classifyNodeSideEffect(node.data.nodeType, node.data.config ?? {});
+
+    const savePin = () => {
+        const parsed = parsePinnedInput(pinDraft);
+        if (!parsed.ok) {
+            setPinError(parsed.error);
+            return;
+        }
+        setPinError(null);
+        const canonical = JSON.stringify(parsed.value, null, 2);
+        setPinDraft(canonical);
+        onNodeChange(node.id, { config: { ...node.data.config, [PINNED_INPUT_KEY]: canonical } });
+    };
+
+    const unpin = () => {
+        const next = { ...node.data.config };
+        delete next[PINNED_INPUT_KEY];
+        onNodeChange(node.id, { config: next });
+        setPinDraft("");
+        setPinError(null);
+    };
+
+    const runTest = async () => {
+        // First click on a write-capable node only arms the confirmation.
+        if (sideEffect === "external_write" && !confirmWrite) {
+            setConfirmWrite(true);
+            return;
+        }
+        setTesting(true);
+        setTestResult(null);
+        try {
+            const result = await testWorkflowNode(workflowId, node.id, {
+                pinnedInput: pinDraft.trim() ? pinDraft : undefined,
+                confirmExternalWrite: confirmWrite,
+            });
+            setTestResult(result);
+        } catch (error) {
+            setTestResult({ ok: false, sideEffect, error: error instanceof Error ? error.message : "Test failed." } as never);
+        } finally {
+            setTesting(false);
+            setConfirmWrite(false);
+        }
+    };
     const isAiNode = node.data.nodeType === "ai";
     const aiProvider = String(node.data.config.provider ?? "openrouter");
     const aiCredentials = credentials.filter((cred) => AI_PROVIDERS.has(cred.provider));
@@ -109,6 +168,68 @@ export function NodeConfigPanel({
         setConfigValue(key, current ? `${current}{{${token}}}` : `{{${token}}}`);
     };
 
+    const renderField = (field: ConfigField) => {
+                        const value = String(node.data.config[field.key] ?? "");
+                        const describedBy = `field-${field.key}-help`;
+                        const isSecret = SECRET_FIELD.test(field.key);
+                        const isCredentialBacked = Boolean(credentialId) && isSecret;
+                        return (
+                            <div key={field.key} className="space-y-1.5">
+                                <div className="flex items-center justify-between gap-2">
+                                    <Label htmlFor={`field-${field.key}`} className="text-[13px] font-medium text-foreground">
+                                        {field.label}
+                                    </Label>
+                                    {isAiNode && field.key === "model" && aiProvider === "openrouter" ? null : (
+                                        <FieldPicker
+                                            fields={upstreamFields}
+                                            onSelect={(token) => insertToken(field.key, token)}
+                                        />
+                                    )}
+                                </div>
+
+                                {field.type === "textarea" ? (
+                                    <Textarea
+                                        id={`field-${field.key}`}
+                                        rows={4}
+                                        value={isCredentialBacked ? "" : value}
+                                        disabled={isCredentialBacked}
+                                        onChange={(e) => setConfigValue(field.key, e.target.value)}
+                                        placeholder={isCredentialBacked ? "Provided by credential" : field.placeholder}
+                                        aria-describedby={describedBy}
+                                        className="font-mono text-[12px] disabled:opacity-60"
+                                    />
+                                ) : field.type === "select" ? (
+                                    <Select
+                                        value={value}
+                                        onValueChange={(next) => setConfigValue(field.key, next ?? "")}
+                                    >
+                                        <SelectTrigger id={`field-${field.key}`} aria-describedby={describedBy} className="h-9 text-sm">
+                                            <SelectValue placeholder={field.placeholder ?? "Select…"} />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            {(field.options ?? []).map((option) => (
+                                                <SelectItem key={option} value={option} className="text-sm">
+                                                    {option}
+                                                </SelectItem>
+                                            ))}
+                                        </SelectContent></Select>
+                                ) : isAiNode && field.key === "model" && aiProvider === "openrouter" ? (
+                                    <OpenRouterModelSelect value={value} onChange={(next) => setConfigValue(field.key, next)} />
+                                ) : (
+                                    <Input
+                                        id={`field-${field.key}`}
+                                        value={isCredentialBacked ? "" : value}
+                                        disabled={isCredentialBacked}
+                                        onChange={(e) => setConfigValue(field.key, e.target.value)}
+                                        placeholder={isCredentialBacked ? "Provided by credential" : field.placeholder}
+                                        aria-describedby={describedBy}
+                                        className="h-9 text-sm disabled:opacity-60"
+                                    />
+                                )}
+                            </div>
+                        );
+    };
+
     return (
         <aside
             aria-label="Step inspector"
@@ -145,6 +266,17 @@ export function NodeConfigPanel({
                 <p className="text-[11px] leading-4 text-muted-foreground">
                     {definition?.description ?? definition?.label}
                 </p>
+
+                {upstreamFields.length > 0 && (
+                    <div className="rounded-md border border-border/60 bg-muted/20 px-2.5 py-2">
+                        <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Available state</p>
+                        <div className="mt-1 flex flex-wrap gap-1">
+                            {upstreamFields.map((field) => (
+                                <code key={field} className="rounded bg-background px-1 py-0.5 font-mono text-[10px] text-foreground">{`{{${field}}}`}</code>
+                            ))}
+                        </div>
+                    </div>
+                )}
 
                 {(secretFields.length > 0 || isAiNode) && (
                     <div className="space-y-1.5 rounded-lg border border-border/60 bg-muted/20 p-3">
@@ -217,68 +349,95 @@ export function NodeConfigPanel({
                         This step needs no configuration.
                     </p>
                 ) : (
-                    fields.map((field) => {
-                        const value = String(node.data.config[field.key] ?? "");
-                        const describedBy = `field-${field.key}-help`;
-                        const isSecret = SECRET_FIELD.test(field.key);
-                        const isCredentialBacked = Boolean(credentialId) && isSecret;
-                        return (
-                            <div key={field.key} className="space-y-1.5">
-                                <div className="flex items-center justify-between gap-2">
-                                    <Label htmlFor={`field-${field.key}`} className="text-[13px] font-medium text-foreground">
-                                        {field.label}
-                                    </Label>
-                                    {isAiNode && field.key === "model" && aiProvider === "openrouter" ? null : (
-                                        <FieldPicker
-                                            fields={upstreamFields}
-                                            onSelect={(token) => insertToken(field.key, token)}
-                                        />
-                                    )}
+                    <>
+                        {essentialFields.map(renderField)}
+                        {advancedFields.length > 0 && (
+                            <details className="rounded-lg border border-border/60 bg-muted/10 px-3 py-2">
+                                <summary className="cursor-pointer select-none text-[11px] font-semibold uppercase tracking-wide text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                                    Advanced ({advancedFields.length})
+                                </summary>
+                                <div className="mt-3 space-y-4">
+                                    {advancedFields.map(renderField)}
                                 </div>
+                            </details>
+                        )}
+                    </>
+                )}
+            </div>
 
-                                {field.type === "textarea" ? (
-                                    <Textarea
-                                        id={`field-${field.key}`}
-                                        rows={4}
-                                        value={isCredentialBacked ? "" : value}
-                                        disabled={isCredentialBacked}
-                                        onChange={(e) => setConfigValue(field.key, e.target.value)}
-                                        placeholder={isCredentialBacked ? "Provided by credential" : field.placeholder}
-                                        aria-describedby={describedBy}
-                                        className="font-mono text-[12px] disabled:opacity-60"
-                                    />
-                                ) : field.type === "select" ? (
-                                    <Select
-                                        value={value}
-                                        onValueChange={(next) => setConfigValue(field.key, next ?? "")}
-                                    >
-                                        <SelectTrigger id={`field-${field.key}`} aria-describedby={describedBy} className="h-9 text-sm">
-                                            <SelectValue placeholder={field.placeholder ?? "Select…"} />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            {(field.options ?? []).map((option) => (
-                                                <SelectItem key={option} value={option} className="text-sm">
-                                                    {option}
-                                                </SelectItem>
-                                            ))}
-                                        </SelectContent></Select>
-                                ) : isAiNode && field.key === "model" && aiProvider === "openrouter" ? (
-                                    <OpenRouterModelSelect value={value} onChange={(next) => setConfigValue(field.key, next)} />
-                                ) : (
-                                    <Input
-                                        id={`field-${field.key}`}
-                                        value={isCredentialBacked ? "" : value}
-                                        disabled={isCredentialBacked}
-                                        onChange={(e) => setConfigValue(field.key, e.target.value)}
-                                        placeholder={isCredentialBacked ? "Provided by credential" : field.placeholder}
-                                        aria-describedby={describedBy}
-                                        className="h-9 text-sm disabled:opacity-60"
-                                    />
-                                )}
+            <div className="space-y-2 border-t border-border/70 p-4">
+                <div className="flex items-center justify-between gap-2">
+                    <span className="text-[12px] font-semibold text-foreground">Test this step</span>
+                    <Button
+                        type="button"
+                        size="sm"
+                        variant={confirmWrite ? "destructive" : "outline"}
+                        onClick={() => void runTest()}
+                        disabled={testing}
+                    >
+                        {testing ? (
+                            <><Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> Testing…</>
+                        ) : confirmWrite ? "Confirm test" : "Test"}
+                    </Button>
+                </div>
+
+                {sideEffect !== "read_only" && (
+                    <p className={cn("text-[11px] leading-4", sideEffect === "external_write" ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground")}>
+                        {SIDE_EFFECT_WARNING[sideEffect]}
+                    </p>
+                )}
+
+                <details className="rounded-md border border-border/60 bg-muted/20 px-2.5 py-2">
+                    <summary className="cursor-pointer select-none text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                        Pinned input {savedPin ? "· saved" : ""}
+                    </summary>
+                    <div className="mt-2 space-y-2">
+                        <Textarea
+                            rows={5}
+                            value={pinDraft}
+                            onChange={(e) => { setPinDraft(e.target.value); setPinError(null); }}
+                            placeholder={'{\n  "ticketId": "CF-DEMO-001"\n}'}
+                            aria-label="Pinned input JSON"
+                            className="cf-well font-mono text-[11px]"
+                        />
+                        {pinError && <p role="alert" className="text-[11px] leading-4 text-destructive">{pinError}</p>}
+                        <div className="flex flex-wrap gap-1.5">
+                            <Button type="button" size="sm" variant="secondary" onClick={savePin}>Save pin</Button>
+                            <Button type="button" size="sm" variant="ghost" onClick={() => { setPinDraft(savedPin); setPinError(null); }} disabled={!savedPin}>Reset</Button>
+                            <Button type="button" size="sm" variant="ghost" onClick={unpin} disabled={!savedPin}>Unpin</Button>
+                        </div>
+                        <p className="text-[10px] leading-4 text-muted-foreground">
+                            Used by Test only — real runs ignore pins. Upstream nodes are not executed; without a pin, the last stored step input is used.
+                        </p>
+                    </div>
+                </details>
+
+                {testResult && (() => {
+                    const result = testResult;
+                    if (result.ok) {
+                        return (
+                            <div className="space-y-1 rounded-md border border-emerald-500/30 bg-emerald-500/[0.06] px-2.5 py-2">
+                                <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                                    Step succeeded · {SOURCE_LABEL[result.inputSource]}
+                                    {result.branch ? ` · branch ${result.branch}` : ""}
+                                </p>
+                                <details>
+                                    <summary className="cursor-pointer text-[10px] font-medium text-muted-foreground">Input</summary>
+                                    <pre className="mt-1 max-h-40 overflow-auto rounded bg-background p-2 font-mono text-[10px]">{JSON.stringify(result.input, null, 2)}</pre>
+                                </details>
+                                <details open>
+                                    <summary className="cursor-pointer text-[10px] font-medium text-muted-foreground">Output</summary>
+                                    <pre className="mt-1 max-h-48 overflow-auto rounded bg-background p-2 font-mono text-[10px]">{JSON.stringify(result.output, null, 2)}</pre>
+                                </details>
                             </div>
                         );
-                    })
-                )}
+                    }
+                    return (
+                        <div role="alert" className="rounded-md border border-destructive/30 bg-destructive/[0.06] px-2.5 py-2 text-[11px] leading-4 text-destructive">
+                            {String(result.error)}
+                        </div>
+                    );
+                })()}
             </div>
 
             <QuickCredentialDialog

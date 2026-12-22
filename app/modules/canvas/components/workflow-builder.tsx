@@ -228,6 +228,7 @@ function WorkflowBuilderInner({
 
             {selectedNode && panelOpen && (
                 <NodeConfigPanel
+                    key={selectedNode.id}
                     workflowId={workflowId}
                     node={selectedNode}
                     nodes={nodes}

@@ -25,9 +25,30 @@ const KEY_CREDENTIAL_FIELD: Record<Provider, string> = {
     google: "apiKey",
 };
 
-function pickModel(provider: Provider, configured: string | undefined) {
-    const model = String(configured ?? "").trim();
-    return model || DEFAULT_MODEL[provider];
+/**
+ * Ordered model candidates: the configured model first, then `fallbackModels`.
+ * OpenRouter fallbacks must be free (`:free`) so a fallback can never incur a
+ * charge. Exported for unit tests.
+ */
+export function modelCandidates(
+    provider: string,
+    configured: string | undefined,
+    fallbackRaw: string | undefined,
+    defaultModel = "openai/gpt-4o-mini",
+): string[] {
+    const primary = String(configured ?? "").trim() || defaultModel;
+    const fallbacks = String(fallbackRaw ?? "")
+        .split(",")
+        .map((entry) => entry.trim())
+        .filter(Boolean)
+        .filter((id) => provider !== "openrouter" || id.endsWith(":free"));
+    return [primary, ...fallbacks.filter((id) => id !== primary)];
+}
+
+/** Upstream errors worth trying the next free model for. Exported for tests. */
+export function isRetryableModelError(error: unknown): boolean {
+    const message = error instanceof Error ? error.message : String(error);
+    return /rate.?limit|429|temporarily|overloaded|try again|quota/i.test(message);
 }
 
 /**
@@ -129,19 +150,38 @@ export async function aiExecutor({ node, item, userId, workflowId }: ExecutorArg
     const systemPrompt = systemTemplate ? interpolate(systemTemplate, item) : undefined;
 
     const apiKey = await resolveProviderKey(provider, workflowId, userId, config);
-    const model = buildModel(provider, pickModel(provider, config.model as string | undefined), apiKey);
 
     const messages = [
         ...(systemPrompt ? [{ role: "system" as const, content: systemPrompt }] : []),
         { role: "user" as const, content: prompt },
     ];
 
-    let response: Awaited<ReturnType<typeof model.invoke>>;
-    try {
-        response = await model.invoke(messages);
-    } catch (error) {
-        const detail = error instanceof Error ? error.message : String(error);
-        throw new Error(`AI (${provider}/${pickModel(provider, config.model as string | undefined)}): ${detail}`);
+    // Free OpenRouter models share an upstream pool and are frequently
+    // rate-limited. Try the configured model first, then the configured
+    // free fallbacks in order; never fall back to a paid model.
+    const candidates = modelCandidates(
+        provider,
+        config.model as string | undefined,
+        config.fallbackModels as string | undefined,
+        DEFAULT_MODEL[provider],
+    );
+    let response: Awaited<ReturnType<ReturnType<typeof buildModel>["invoke"]>> | null = null;
+    const failures: string[] = [];
+    for (const modelId of candidates) {
+        const model = buildModel(provider, modelId, apiKey);
+        try {
+            response = await model.invoke(messages);
+            break;
+        } catch (error) {
+            const detail = error instanceof Error ? error.message : String(error);
+            failures.push(`${modelId}: ${detail}`);
+            if (!isRetryableModelError(error)) {
+                throw new Error(`AI (${provider}/${modelId}): ${detail}`);
+            }
+        }
+    }
+    if (!response) {
+        throw new Error(`AI (${provider}): every configured model failed (rate-limited or unavailable). ${failures.join(" | ")}`);
     }
 
     const rawContent = response.content;

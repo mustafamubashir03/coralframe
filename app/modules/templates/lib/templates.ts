@@ -304,6 +304,7 @@ export const TEMPLATES: Template[] = [
       node("f3", "ai", 560, 0, "AI triage", {
         provider: "openrouter",
         model: "google/gemma-4-26b-a4b-it:free",
+        fallbackModels: "nvidia/nemotron-3.5-lightning:free,particle-ai/particle-1:free",
         connectionSource: "platform",
         jsonOutput: "true",
         requiredFields: "category,priority,summary,issueDescription,recommendedAction,requiresEngineering,requiresHumanFollowUp,customerReplyDraft,internalNotification",
