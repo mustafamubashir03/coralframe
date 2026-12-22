@@ -21,6 +21,7 @@ import {
     classifyNodeSideEffect,
     parsePinnedInput,
 } from "@/app/modules/canvas/lib/test-step";
+import { discoverResources, type DiscoveryResult } from "@/lib/resource-validation";
 
 export async function getWorkflows() {
     const user = await requireAuth()
@@ -280,4 +281,17 @@ export async function testWorkflowNode(
             liveFrom,
         }
     }
+}
+
+/**
+ * Read-only resource discovery for the node inspector. Uses the caller's own
+ * credentials (platform connection for the demo workspace, otherwise their
+ * encrypted vault) after verifying the workflow belongs to them. No secret
+ * ever crosses this boundary.
+ */
+export async function discoverNodeResources(workflowId: string, provider: string): Promise<DiscoveryResult> {
+    const user = await requireAuth()
+    const workflow = await prisma.workflow.findFirst({ where: { id: workflowId, userId: user.id }, select: { id: true } })
+    if (!workflow) return { supported: false, options: [], hint: "Workflow not found." }
+    return discoverResources(provider, user.id)
 }

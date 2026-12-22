@@ -34,6 +34,8 @@ import {
 } from "@modules/canvas/lib/condition";
 import { OpenRouterModelSelect } from "@modules/openrouter/components/openrouter-model-select";
 import { QuickCredentialDialog } from "@modules/credentials/components/quick-credential-dialog";
+import { ResourceSelector } from "@modules/canvas/components/resource-selector";
+import { resourceSpecFor } from "@modules/canvas/lib/resource-selector";
 import { useExecutionOverlay } from "@modules/canvas/components/execution-context";
 import { cn } from "@/lib/utils";
 import type { WorkflowEdge, WorkflowNode } from "@modules/canvas/lib/types";
@@ -283,6 +285,15 @@ export function NodeConfigPanel({
                                         </SelectContent></Select>
                                 ) : isAiNode && field.key === "model" && aiProvider === "openrouter" ? (
                                     <OpenRouterModelSelect value={value} onChange={(next) => setConfigValue(field.key, next)} />
+                                ) : resourceSpecFor(node.data.nodeType, field.key) ? (
+                                    <ResourceSelector
+                                        workflowId={workflowId}
+                                        provider={resourceSpecFor(node.data.nodeType, field.key)!.provider}
+                                        label={resourceSpecFor(node.data.nodeType, field.key)!.label}
+                                        value={value}
+                                        onChange={(next) => setConfigValue(field.key, next)}
+                                        placeholder={field.placeholder}
+                                    />
                                 ) : (
                                     <Input
                                         id={`field-${field.key}`}

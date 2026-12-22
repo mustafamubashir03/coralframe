@@ -160,7 +160,9 @@ export async function validatePlatformConnection(
 async function read(url: string, init: RequestInit = {}): Promise<{ status: number; text: string }> {
   try {
     const res = await fetch(url, { ...init, signal: AbortSignal.timeout(15_000) });
-    return { status: res.status, text: (await res.text()).slice(0, 200_000) };
+    // Provider list endpoints (e.g. GitHub repos) can exceed 200 KB; a smaller
+    // cap would truncate the JSON and make a successful list look empty.
+    return { status: res.status, text: (await res.text()).slice(0, 2_000_000) };
   } catch {
     return { status: 0, text: "" };
   }
@@ -236,8 +238,22 @@ export async function validateResource(
   return "configured_unverified";
 }
 
-/** Read-only resource listing for supported providers. No secret is returned. */
-export async function discoverResources(provider: string, userId: string): Promise<{ supported: boolean; options: ResourceOption[]; hint?: string }> {
+export type DiscoveryState = "ok" | "auth_failed" | "permission_denied" | "provider_unreachable";
+export type DiscoveryResult = { supported: boolean; options: ResourceOption[]; hint?: string; state?: DiscoveryState };
+
+/** HTTP status → discovery state (exported for tests). */
+export function discoveryStateForStatus(status: number): DiscoveryState {
+  if (status === 0) return "provider_unreachable";
+  if (status === 401) return "auth_failed";
+  return "permission_denied";
+}
+
+/**
+ * Read-only resource listing for supported providers. No secret is returned.
+ * `state` distinguishes an empty account from an auth/permission/network
+ * failure so the inspector never shows a misleading "no resources".
+ */
+export async function discoverResources(provider: string, userId: string): Promise<DiscoveryResult> {
   if (provider === "telegram") {
     return { supported: false, options: [], hint: "Telegram has no chat-list API. Add the bot to a chat, then enter and verify the chat id." };
   }
@@ -247,43 +263,47 @@ export async function discoverResources(provider: string, userId: string): Promi
 
   if (provider === "github") {
     const token = await secretFor(provider, userId, "token");
-    if (!token) return { supported: true, options: [] };
+    if (!token) return { supported: true, options: [], state: "auth_failed", hint: "No GitHub credential is available." };
     const r = await read("https://api.github.com/user/repos?per_page=100&sort=updated", {
       headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28" },
     });
+    if (r.status !== 200) return { supported: true, options: [], state: discoveryStateForStatus(r.status), hint: `GitHub responded HTTP ${r.status}.` };
     try {
       const rows = JSON.parse(r.text) as Array<{ full_name?: string }>;
-      return { supported: true, options: rows.filter((x) => x.full_name).map((x) => ({ id: x.full_name!, label: x.full_name! })) };
-    } catch { return { supported: true, options: [] }; }
+      return { supported: true, state: "ok", options: rows.filter((x) => x.full_name).map((x) => ({ id: x.full_name!, label: x.full_name! })) };
+    } catch { return { supported: true, options: [], state: "ok" }; }
   }
 
   if (provider === "notion") {
     const token = await secretFor(provider, userId, "token");
-    if (!token) return { supported: true, options: [] };
+    if (!token) return { supported: true, options: [], state: "auth_failed", hint: "No Notion credential is available." };
     const r = await read("https://api.notion.com/v1/search", {
       method: "POST",
       headers: { authorization: `Bearer ${token}`, "notion-version": "2022-06-28", "content-type": "application/json" },
       body: JSON.stringify({ filter: { property: "object", value: "database" }, page_size: 100 }),
     });
+    if (r.status !== 200) return { supported: true, options: [], state: discoveryStateForStatus(r.status), hint: `Notion responded HTTP ${r.status}.` };
     try {
       const j = JSON.parse(r.text) as { results?: Array<{ id?: string; title?: Array<{ plain_text?: string }> }> };
       return {
         supported: true,
+        state: "ok",
         options: (j.results ?? []).filter((x) => x.id).map((x) => ({ id: x.id!, label: x.title?.map((t) => t.plain_text ?? "").join("") || x.id! })),
       };
-    } catch { return { supported: true, options: [] }; }
+    } catch { return { supported: true, options: [], state: "ok" }; }
   }
 
   if (provider === "google-calendar") {
     const accessToken = await calendarAccessToken(userId);
-    if (!accessToken) return { supported: true, options: [] };
+    if (!accessToken) return { supported: true, options: [], state: "auth_failed", hint: "No usable Google Calendar token." };
     const r = await read("https://www.googleapis.com/calendar/v3/users/me/calendarList", {
       headers: { authorization: `Bearer ${accessToken}` },
     });
+    if (r.status !== 200) return { supported: true, options: [], state: discoveryStateForStatus(r.status), hint: `Google Calendar responded HTTP ${r.status}.` };
     try {
       const j = JSON.parse(r.text) as { items?: Array<{ id?: string; summary?: string }> };
-      return { supported: true, options: (j.items ?? []).filter((x) => x.id).map((x) => ({ id: x.id!, label: x.summary ?? x.id! })) };
-    } catch { return { supported: true, options: [] }; }
+      return { supported: true, state: "ok", options: (j.items ?? []).filter((x) => x.id).map((x) => ({ id: x.id!, label: x.summary ?? x.id! })) };
+    } catch { return { supported: true, options: [], state: "ok" }; }
   }
 
   return { supported: false, options: [], hint: "No discovery endpoint configured for this provider." };
