@@ -25,6 +25,13 @@ import {
     classifyNodeSideEffect,
     parsePinnedInput,
 } from "@modules/canvas/lib/test-step";
+import {
+    CONDITION_OPERATORS,
+    OPERATOR_LABELS,
+    composeCondition,
+    parseCondition,
+    type ConditionOperator,
+} from "@modules/canvas/lib/condition";
 import { OpenRouterModelSelect } from "@modules/openrouter/components/openrouter-model-select";
 import { QuickCredentialDialog } from "@modules/credentials/components/quick-credential-dialog";
 import { useExecutionOverlay } from "@modules/canvas/components/execution-context";
@@ -173,6 +180,67 @@ export function NodeConfigPanel({
                         const describedBy = `field-${field.key}-help`;
                         const isSecret = SECRET_FIELD.test(field.key);
                         const isCredentialBacked = Boolean(credentialId) && isSecret;
+
+                        // IF conditions are authored with plain-language controls;
+                        // the raw expression stays available but is not the default.
+                        if (node.data.nodeType === "if" && field.key === "condition") {
+                            const parsed = parseCondition(value);
+                            return (
+                                <div key={field.key} className="space-y-1.5">
+                                    <Label className="text-[13px] font-medium text-foreground">Condition</Label>
+                                    {parsed ? (
+                                        <div className="space-y-1.5">
+                                            <Input
+                                                list={`condition-fields-${field.key}`}
+                                                value={parsed.field}
+                                                onChange={(e) => setConfigValue(field.key, composeCondition({ ...parsed, field: e.target.value }))}
+                                                placeholder="field, e.g. ai_category"
+                                                aria-label="Condition field"
+                                                className="h-8 font-mono text-[12px]"
+                                            />
+                                            <datalist id={`condition-fields-${field.key}`}>
+                                                {upstreamFields.map((f) => <option key={f} value={f} />)}
+                                                <option value="ai_category" />
+                                                <option value="ai_priority" />
+                                                <option value="ai_requiresEngineering" />
+                                            </datalist>
+                                            <select
+                                                value={parsed.operator}
+                                                onChange={(e) => setConfigValue(field.key, composeCondition({ ...parsed, operator: e.target.value as ConditionOperator }))}
+                                                aria-label="Condition operator"
+                                                className="flex h-8 w-full rounded-md border border-input bg-background px-2 text-[12px] outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring"
+                                            >
+                                                {CONDITION_OPERATORS.map((op) => (
+                                                    <option key={op} value={op}>{OPERATOR_LABELS[op]}</option>
+                                                ))}
+                                            </select>
+                                            <Input
+                                                value={parsed.value}
+                                                onChange={(e) => setConfigValue(field.key, composeCondition({ ...parsed, value: e.target.value }))}
+                                                placeholder="value"
+                                                aria-label="Condition value"
+                                                className="h-8 text-[12px]"
+                                            />
+                                        </div>
+                                    ) : (
+                                        <p className="text-[11px] leading-4 text-muted-foreground">
+                                            This condition uses a custom expression — edit it below.
+                                        </p>
+                                    )}
+                                    <details>
+                                        <summary className="cursor-pointer text-[11px] text-muted-foreground">Raw expression</summary>
+                                        <Input
+                                            value={value}
+                                            onChange={(e) => setConfigValue(field.key, e.target.value)}
+                                            placeholder="{{status}} == 'ok'"
+                                            aria-label="Raw condition expression"
+                                            className="mt-1 h-8 font-mono text-[12px]"
+                                        />
+                                    </details>
+                                </div>
+                            );
+                        }
+
                         return (
                             <div key={field.key} className="space-y-1.5">
                                 <div className="flex items-center justify-between gap-2">
