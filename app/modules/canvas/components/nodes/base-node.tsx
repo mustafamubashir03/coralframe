@@ -84,17 +84,17 @@ export function BaseNode({ id, data, selected }: NodeProps<WorkflowNode>) {
     const status = liveRun?.status ?? data.status ?? "idle";
     const runError = liveRun?.errorMessage;
     const { setNodes, setEdges, getNode: getFlowNode } = useReactFlow<WorkflowNode>();
-    const [menuHandle, setMenuHandle] = React.useState<string | null>(null);
+    const [menuOpen, setMenuOpen] = React.useState<string | null>(null);
     const menuRef = React.useRef<HTMLDivElement | null>(null);
 
     React.useEffect(() => {
-        if (!menuHandle) return;
+        if (!menuOpen) return;
         const close = (event: PointerEvent) => {
             if (menuRef.current?.contains(event.target as globalThis.Node)) return;
-            setMenuHandle(null);
+            setMenuOpen(null);
         };
         const onKey = (event: KeyboardEvent) => {
-            if (event.key === "Escape") setMenuHandle(null);
+            if (event.key === "Escape") setMenuOpen(null);
         };
         document.addEventListener("pointerdown", close);
         document.addEventListener("keydown", onKey);
@@ -102,7 +102,7 @@ export function BaseNode({ id, data, selected }: NodeProps<WorkflowNode>) {
             document.removeEventListener("pointerdown", close);
             document.removeEventListener("keydown", onKey);
         };
-    }, [menuHandle]);
+    }, [menuOpen]);
 
     const removeNode = () => {
         setNodes((nodes) => nodes.filter((node) => node.id !== id));
@@ -119,7 +119,7 @@ export function BaseNode({ id, data, selected }: NodeProps<WorkflowNode>) {
         const edge = createWorkflowEdge({ source: id, target: newNode.id, sourceHandle, targetHandle: "in" });
         setNodes((nodes) => [...nodes, newNode]);
         setEdges((edges) => [...edges, edge]);
-        setMenuHandle(null);
+        setMenuOpen(null);
     };
 
     return (
@@ -187,35 +187,40 @@ export function BaseNode({ id, data, selected }: NodeProps<WorkflowNode>) {
                             title={handle.label ?? handle.id}
                             className="!relative !top-auto !right-auto !translate-x-0 !translate-y-0 !size-2.5 !border-[1.5px] !border-border !bg-popover transition-colors hover:!border-primary"
                         />
+                        {/* Polished + handle - matches n8n style */}
                         <button
                             type="button"
                             aria-label={`Add node after ${handle.label ?? "this step"}`}
-                            aria-haspopup="menu"
-                            aria-expanded={menuHandle === handle.id}
+                            aria-haspopup="dialog"
+                            aria-expanded={menuOpen === handle.id}
                             onPointerDown={(e) => e.stopPropagation()}
-                            onClick={(e) => { e.stopPropagation(); setMenuHandle((current) => (current === handle.id ? null : handle.id)); }}
+                            onClick={(e) => { e.stopPropagation(); setMenuOpen((current) => (current === handle.id ? null : handle.id)); }}
                             className={cn(
-                                "nodrag nopan ml-0.5 flex size-5 items-center justify-center rounded-full border border-border/80 bg-background text-muted-foreground shadow-sm transition-[opacity,color,border-color,transform] duration-150 hover:scale-110 hover:border-primary/50 hover:text-primary focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                                menuHandle === handle.id ? "opacity-100 border-primary/50 text-primary" : (selected ? "opacity-100" : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100")
+                                "nodrag nopan flex size-5 items-center justify-center rounded-full border border-border/80 bg-popover/50 transition-[opacity,box-shadow] duration-150 ease-out hover:scale-110 hover:border-primary/50 hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-primary/30 group-hover:opacity-100 group-focus-within:opacity-100",
+                                menuOpen === handle.id ? "opacity-100 border-primary/50 bg-primary/10 shadow-lg" : (selected ? "opacity-100" : "opacity-0")
                             )}
                         >
-                            <Plus className="size-3" aria-hidden="true" />
+                            <Plus className="size-3 text-primary hover:text-primary/90" aria-hidden="true" />
                         </button>
 
-                        {menuHandle === handle.id && (
+                        {menuOpen === handle.id && (
                             <div
                                 ref={menuRef}
-                                role="menu"
+                                role="dialog"
                                 aria-label="Add next node"
-                                className="nodrag nopan absolute left-full top-1/2 z-50 ml-2 w-52 -translate-y-1/2 rounded-xl border border-border/80 bg-popover p-1.5 shadow-lg"
+                                className="nodrag nopan absolute left-full top-1/2 z-50 ml-2 w-64 -translate-y-1/2 rounded-xl border border-border bg-popover p-2 shadow-lg shadow-primary/20"
                                 onPointerDown={(e) => e.stopPropagation()}
+                                style={{
+                                    transform: menuOpen === handle.id ? "scale(1) translateX(-50%)" : "scale(0) translateX(-50%)",
+                                    transition: "transform 150ms ease-out",
+                                }}
                             >
-                                <p className="px-2 pb-1 pt-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+                                <p className="px-2 pb-1 pt-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground/80 mb-2">
                                     Add next step
                                 </p>
-                                <div className="max-h-64 overflow-y-auto">
+                                <div className="max-h-72 overflow-y-auto space-y-1">
                                     {QUICK_ADD_GROUPS.map((group) => (
-                                        <div key={group.label} className="mb-1 last:mb-0">
+                                        <div key={group.label} className="mb-0 last:mb-0">
                                             <p className="px-2 py-1 text-[10px] font-medium text-muted-foreground/80">{group.label}</p>
                                             {group.types.map((type) => {
                                                 const def = NODE_TYPES.find((n) => n.type === type);
@@ -226,8 +231,8 @@ export function BaseNode({ id, data, selected }: NodeProps<WorkflowNode>) {
                                                         type="button"
                                                         role="menuitem"
                                                         onClick={() => addConnectedNode(type, handle.id, index)}
-                                                        className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] text-foreground transition-colors hover:bg-muted focus-visible:bg-muted focus-visible:outline-none"
-                                                    >
+                                                        className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12px] text-foreground transition-colors hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none"
+                                                >
                                                         <NodeTile type={type} size="sm" />
                                                         <span className="truncate">{def.label}</span>
                                                     </button>
@@ -244,4 +249,3 @@ export function BaseNode({ id, data, selected }: NodeProps<WorkflowNode>) {
         </div>
     );
 }
-
